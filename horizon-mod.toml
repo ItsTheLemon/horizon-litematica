@@ -1,6 +1,6 @@
 id = "litematica"
 name = "Litematica"
-version = "0.29.2-h1"
+version = "0.29.2-26.3-h1"
 authors = ["masa (original)", "sakura-ryoko (original)", "ItsTheLemon (Horizon port)"]
 license = "LGPL-3.0"
 api = "0.2"
@@ -15,8 +15,8 @@ homepage = "https://github.com/ItsTheLemon/horizon-litematica"
 chesttracker = { version = "^2.8", optional = true }
 
 [native]
-game = "26.4.1"
-horizon = "ee172b7b26ebc080a62d0914363e5e3c4de68c84"
+game = "26.3"
+horizon = "c666da0ce8ba97d5542e9d321d40f9df10455e29"
 mixins = "4b21053b491513f3991272cca1898e39889de06c"
 
 [[native.module]]
@@ -167,15 +167,14 @@ bindings = [
 [[native.mixin]]
 id = "debug_lines"
 target = "horizon_client::game::debug_keys::Game<'_>::draw_debug_overlay_under"
-kind = "AFTER_CALL"
-selector = "self.debug_entry_lines"
+kind = "MODIFY_EXPRESSION_VALUE"
+selector = "d.columns(&footer)"
 require = 1
 ordinal = 0
-result = "()"
 helper = "src/mixin/debug_lines.rs"
 bindings = [
+    { name = "value", ty = "(Vec<String>, Vec<String>)", value = "$value" },
     { name = "game", ty = "&Game<'_>", value = "self" },
-    { name = "d", ty = "&mut horizon_client::debug_layout::Displayer", value = "$local_mut:d:0" },
 ]
 
 [[native.mixin]]

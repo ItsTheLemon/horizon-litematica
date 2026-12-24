@@ -1175,7 +1175,6 @@ fn cast(game: &mut Game<'_>, from: &mod_litematica::actors::Actors) -> Actors {
                         on_ground: true,
                         support: Default::default(),
                         stuck: Default::default(),
-                        touched_water: false,
                         damage: horizon_client::falling_block::Damage::from_nbt(&tag, false),
                         saved: None,
                         size_answer: None,
@@ -1301,11 +1300,11 @@ fn stage(game: &Game<'_>, a: &mut Actors, camera: glam::DVec3, alpha: f64, out: 
     }
     each!(a.tnts, game.lit("minecraft:tnt", game.tnt_drawer(camera, alpha)));
     if !a.orbs.is_empty() {
-        let draw = game.orb_drawer(camera, None, true);
+        let draw = game.orb_drawer(camera, None);
         for o in &a.orbs {
             game.mark_entity(out.len(), "minecraft:experience_orb");
             let at = [o.position.x, o.position.y, o.position.z];
-            draw(crate::game::orb_draw::OrbFrame { orb: o, at, previous: at, position: at, partial: alpha as f32 }, &mut *out);
+            draw(o, at, alpha as f32, &mut *out);
         }
     }
     // `falling_drawer`, which only the game's own file can call.
@@ -1328,7 +1327,7 @@ fn stage(game: &Game<'_>, a: &mut Actors, camera: glam::DVec3, alpha: f64, out: 
         let mut layers = vec![];
         let mut draw = game.dropped_item_geometry(camera, alpha, &mut layers);
         for e in &a.items {
-            draw(e, &mut *out);
+            draw(e, &mut *out, &mut None);
         }
     }
 }
