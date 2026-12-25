@@ -14,8 +14,8 @@ A port of the Fabric mod [Litematica](https://modrinth.com/mod/litematica) by **
 
 | Minecraft | Made for | Release | File |
 | --- | --- | --- | --- |
-| **26.4.1** | Horizon Nightly 2026-12-24 (`ee172b7`) | [0.29.2-h1](https://github.com/ItsTheLemon/horizon-litematica/releases/tag/v0.29.2-h1) | [litematica-0.29.2-h1.hmod](https://github.com/ItsTheLemon/horizon-litematica/releases/download/v0.29.2-h1/litematica-0.29.2-h1.hmod) |
-| **26.3** | Horizon Nightly 2026-12-20 (`c666da0`) | [0.29.2-26.3-h1](https://github.com/ItsTheLemon/horizon-litematica/releases/tag/v0.29.2-26.3-h1) | [litematica-0.29.2-26.3-h1.hmod](https://github.com/ItsTheLemon/horizon-litematica/releases/download/v0.29.2-26.3-h1/litematica-0.29.2-26.3-h1.hmod) |
+| **26.4.1** | Horizon Nightly 2026-12-24 (`ee172b7`) | [0.29.2-h2](https://github.com/ItsTheLemon/horizon-litematica/releases/tag/v0.29.2-h2) | [litematica-0.29.2-h2.hmod](https://github.com/ItsTheLemon/horizon-litematica/releases/download/v0.29.2-h2/litematica-0.29.2-h2.hmod) |
+| **26.3** | Horizon Nightly 2026-12-20 (`c666da0`) | [0.29.2-26.3-h2](https://github.com/ItsTheLemon/horizon-litematica/releases/tag/v0.29.2-26.3-h2) | [litematica-0.29.2-26.3-h2.hmod](https://github.com/ItsTheLemon/horizon-litematica/releases/download/v0.29.2-26.3-h2/litematica-0.29.2-26.3-h2.hmod) |
 
 Pick the file for the Horizon build you play on. Each file works only on the build it names.
 

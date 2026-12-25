@@ -14,8 +14,19 @@ struct Tm {
     zone: *const u8,
 }
 
+#[cfg(not(windows))]
 unsafe extern "C" {
     fn localtime_r(time: *const i64, out: *mut Tm) -> *mut Tm;
+}
+// Windows has the same call with the arguments the other way round; it fills the nine numbers at the start of `Tm`.
+#[cfg(windows)]
+unsafe extern "C" {
+    fn _localtime64_s(out: *mut Tm, time: *const i64) -> i32;
+}
+#[cfg(windows)]
+unsafe fn localtime_r(time: *const i64, out: *mut Tm) -> *mut Tm {
+    // SAFETY: the caller passes valid pointers.
+    if unsafe { _localtime64_s(out, time) } == 0 { out } else { std::ptr::null_mut() }
 }
 
 /// `dateFormatString` with the `SimpleDateFormat` fields it commonly holds.
