@@ -1,4 +1,5 @@
 //! `MaterialCache`, `InventoryUtils` and the pick block parts of `WorldUtils`.
+use crate::compat::{HostExt, StackExt};
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, atomic::{AtomicUsize, Ordering::Relaxed}};
 
@@ -226,8 +227,8 @@ fn pick_slots() -> Vec<usize> {
 }
 type Inventory = Vec<Option<ItemStack>>;
 
-pub fn inventory(host: &dyn ClientHost) -> Inventory {
-    host.local_inventory().unwrap_or_default()
+pub fn inventory(n: &dyn Native) -> Inventory {
+    n.inventory()
 }
 /// `Inventory.findSlotMatchingItem`.
 pub fn find_slot(inv: &Inventory, stack: &ItemStack) -> Option<usize> {
@@ -277,7 +278,7 @@ pub fn to_hand(n: &mut dyn Native, source: Option<usize>, stack: &ItemStack) {
     if slots.is_empty() {
         return msg::warn(tr!("litematica.message.warn.pickblock.no_valid_slots_configured"));
     }
-    let inv = inventory(n.host());
+    let inv = inventory(&*n);
     let slot = slots.iter().copied().find(|s| inv.get(*s).is_some_and(|s| s.is_none())).or_else(|| target_slot(n.host(), &inv));
     let Some(slot) = slot else {
         return msg::warn(tr!("litematica.message.warn.pickblock.no_suitable_slot_found"));
@@ -292,7 +293,7 @@ pub fn to_hand(n: &mut dyn Native, source: Option<usize>, stack: &ItemStack) {
 }
 /// malilib's `InventoryUtils.swapItemToMainHand`, in survival.
 fn swap_to_main_hand(n: &mut dyn Native, stack: &ItemStack, selected: usize) {
-    let inv = inventory(n.host());
+    let inv = inventory(&*n);
     if inv.get(selected).and_then(|s| s.as_ref()).is_some_and(|h| h.same_item(stack)) {
         return;
     }
@@ -305,7 +306,7 @@ fn swap_to_main_hand(n: &mut dyn Native, stack: &ItemStack, selected: usize) {
     };
     let found = (0..9).rev().chain((9..inv.len()).rev()).find(|i| inv[*i].as_ref().is_some_and(like));
     if let Some(i) = found.filter(|i| *i != selected) {
-        n.host_mut().swap_inventory_slots(i as u8, selected as u8);
+        n.swap_inventory(i, selected);
     }
 }
 /// `getStoredItems` holding the item, whatever its components.
@@ -316,11 +317,11 @@ pub fn box_holds(host: &dyn ClientHost, shulker: &ItemStack, item: &ItemStack) -
 pub fn pick_from_schematic(n: &mut dyn Native, stack: Option<&ItemStack>, pos: crate::pos::P) {
     let Some(stack) = stack else { return };
     let mut stack = stack.clone();
-    let inv = inventory(n.host());
+    let inv = inventory(&*n);
     if creative(n.host()) {
         let tile = app::lock().manager.world.tile(pos).cloned();
         if let Some(t) = tile.filter(|_| ctrl_down()) {
-            let air = n.host().client_session().client_level().is_some_and(|l| trace::client_state(n.host(), l, pos).is_air());
+            let air = n.host().client_level().is_some_and(|l| trace::client_state(n.host(), l, pos).is_air());
             if air {
                 stack = n.with_tile(&stack, &t);
             }
@@ -372,7 +373,7 @@ pub fn set_tool_block(host: &dyn ClientHost, mode: ToolMode, primary: bool) {
     let a = app::lock();
     let s = match trace::generic(host, &a, &view, block_range(host), true, false, None) {
         Some(Target::Schematic(h)) => a.manager.world.get(h.pos),
-        Some(Target::Vanilla(h)) => host.client_session().client_level().map_or(crate::st::AIR, |l| trace::client_state(host, l, h.pos)),
+        Some(Target::Vanilla(h)) => host.client_level().map_or(crate::st::AIR, |l| trace::client_state(host, l, h.pos)),
         _ => crate::st::AIR,
     };
     if primary { mode.set_primary(Some(s)) } else { mode.set_secondary(Some(s)) }

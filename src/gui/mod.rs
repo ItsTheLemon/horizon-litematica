@@ -316,8 +316,16 @@ pub fn key(host: &dyn ClientHost, key: &str, modifiers: u32) -> Flow {
     on(host, |t| t.key(host, &KeyEvent { key, modifiers }))
 }
 /// `GuiBase.onFilesDrop`.
-pub fn dropped(host: &dyn ClientHost, files: &[std::path::PathBuf]) {
-    let _ = on(host, |t| t.files(host, files));
+static DROPPED: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+pub fn drop_file(path: &std::path::Path) {
+    DROPPED.lock().unwrap_or_else(|e| e.into_inner()).push(path.into());
+}
+/// The files dropped since the last frame, all of one drop together.
+pub fn take_dropped(host: &dyn ClientHost) {
+    let files = std::mem::take(&mut *DROPPED.lock().unwrap_or_else(|e| e.into_inner()));
+    if !files.is_empty() {
+        let _ = on(host, |t| t.files(host, &files));
+    }
 }
 pub fn typed(host: &dyn ClientHost, c: char) -> Flow {
     if host.mod_screen() == Some(ID) && stack().swallow {

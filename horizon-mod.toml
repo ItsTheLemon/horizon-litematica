@@ -1,6 +1,6 @@
 id = "litematica"
 name = "Litematica"
-version = "0.29.2-26.3-h1"
+version = "0.29.2-26.3-nov22"
 authors = ["masa (original)", "sakura-ryoko (original)", "ItsTheLemon (Horizon port)"]
 license = "LGPL-3.0"
 api = "0.2"
@@ -16,14 +16,20 @@ chesttracker = { version = "^2.8", optional = true }
 
 [native]
 game = "26.3"
-horizon = "c666da0ce8ba97d5542e9d321d40f9df10455e29"
-mixins = "4b21053b491513f3991272cca1898e39889de06c"
+horizon = "2b77287de099c9316278ba7ac4d83590fdb7ef30"
+mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
 
 [[native.module]]
 id = "litematica_native"
 file = "crates/horizon-client/src/game/interface/client_ambient.rs"
 name = "litematica_native"
 source = "src/mixin/native.rs"
+
+[[native.module]]
+id = "litematica_remote"
+file = "crates/horizon-client/src/game/network/remote/mod.rs"
+name = "litematica_remote"
+source = "src/mixin/remote.rs"
 
 [[native.mixin]]
 id = "client_tick"
@@ -34,14 +40,25 @@ bindings = [{ name = "game", ty = "&mut Game<'_>", value = "&mut *self" }]
 
 [[native.mixin]]
 id = "actors"
-target = "horizon_client::game::entity_draw::Game<'_>::joined_geometry"
-kind = "HEAD"
+target = "horizon_client::game::Game<'_>::entity_geometry"
+kind = "BEFORE_CALL"
+selector = "self.dropped_item_geometry"
+require = 1
+ordinal = 0
 helper = "src/mixin/actors.rs"
 bindings = [
     { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
     { name = "camera", ty = "glam::DVec3", value = "camera" },
     { name = "alpha", ty = "f64", value = "alpha" },
-    { name = "out", ty = "&mut Vec<Vertex>", value = "&mut *out" },
+    { name = "out", ty = "&mut Vec<Vertex>", value = "&mut out" },
+]
+
+[[native.mixin]]
+id = "dragon_eyes"
+target = "horizon_client::game::dragon::Game<'_>::dragon_geometry"
+kind = "HEAD"
+helper = "src/mixin/dragon_eyes.rs"
+bindings = [
     { name = "additive", ty = "&mut Vec<Vertex>", value = "&mut *additive" },
 ]
 
@@ -58,12 +75,12 @@ bindings = [
 
 [[native.mixin]]
 id = "camera"
-target = "horizon_client::game::native_local_sounds::Game<'_>::update_audio_listener"
+target = "horizon_client::game::debug_keys::Game<'_>::debug_gizmos"
 kind = "HEAD"
 helper = "src/mixin/camera.rs"
 bindings = [
     { name = "game", ty = "&Game<'_>", value = "&*self" },
-    { name = "camera", ty = "[f64; 3]", value = "pos" },
+    { name = "camera", ty = "[f64; 3]", value = "camera" },
 ]
 
 [[native.mixin]]
@@ -104,13 +121,11 @@ bindings = [
 
 [[native.mixin]]
 id = "outline_allowed"
-target = "horizon_client::game::hand::Game<'_>::block_outline_allowed"
+target = "horizon_client::game::game_mode::Game<'_>::may_build"
 kind = "HEAD"
 cancellable = true
 helper = "src/mixin/outline_allowed.rs"
 bindings = [
-    { name = "game", ty = "&Game<'_>", value = "&*self" },
-    { name = "hit", ty = "&crate::game::Hit", value = "hit" },
 ]
 
 [[native.mixin]]
@@ -144,7 +159,6 @@ kind = "HEAD"
 helper = "src/mixin/placed_state.rs"
 bindings = [
     { name = "level", ty = "&GameLevel<'_>", value = "&*self" },
-    { name = "ticks", ty = "&Ticks", value = "ticks" },
     { name = "state", ty = "BlockStateId", value = "state" },
     { name = "context", ty = "&PlacementContext", value = "context" },
     { name = "answer", ty = "&mut Option<Option<BlockStateId>>", value = "answer" },
@@ -196,13 +210,31 @@ bindings = [{ name = "packet", ty = "&C", value = "&packet" }]
 
 [[native.mixin]]
 id = "key_first"
-target = "horizon_client::game::play_keys::Game<'_>::dispatch_key_press"
+target = "horizon_client::game::play_keys::Game<'_>::key_pressed"
 kind = "HEAD"
 cancellable = true
 helper = "src/mixin/key_first.rs"
 bindings = [
     { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
     { name = "raw", ty = "KeyCode", value = "raw" },
+]
+
+[[native.mixin]]
+id = "block_written"
+target = "horizon_client::game::remote_block_writes::Game<'_>::client_block_written"
+kind = "HEAD"
+helper = "src/mixin/block_written.rs"
+bindings = [
+    { name = "pos", ty = "[i32; 3]", value = "pos" },
+]
+
+[[native.mixin]]
+id = "files_dropped"
+target = "horizon_client::game::packs::Game<'_>::drop_pack_file"
+kind = "HEAD"
+helper = "src/mixin/files_dropped.rs"
+bindings = [
+    { name = "path", ty = "&Path", value = "path" },
 ]
 
 [[native.mixin]]

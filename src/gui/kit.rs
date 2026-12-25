@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use mod_api::client::hud_layout::PoseOp;
-use mod_api::{ClientHost, DrawContext, GuiDraw, Identifier, ItemStack, Text};
+use mod_api::{ClientHost, DrawContext, GuiDraw, ItemStack, Text};
 
 use crate::malilib::gfx::{Cx, Dim, Gfx, KeyEvent, MouseEvent};
 use crate::malilib::widgets::EditBox;
@@ -44,8 +44,8 @@ pub const M_PLUS_MINUS_16: Icon = Icon(153, 32, 16, 16, true);
 impl Icon {
     pub fn draw(self, x: i32, y: i32, shift: i32) -> GuiDraw {
         let Icon(u, v, w, h, malilib) = self;
-        let id = Identifier::parse(if malilib { "litematica_malilib:textures/gui/gui_widgets.png" } else { "litematica:textures/gui/gui_widgets.png" }).expect("a fixed id");
-        GuiDraw::Texture { id, x, y, w, h, uv: [(u + shift * w) as f32, v as f32], src: [w, h], tex: [256, 256], color: WHITE }
+        let texture = if malilib { "litematica_malilib:gui/gui_widgets" } else { "litematica:gui/gui_widgets" }.into();
+        GuiDraw::Blit { texture, blend: mod_api::client::hud_layout::Blend::Textured, x, y, w, h, uv: [(u + shift * w) as f32, v as f32], src: [w, h], tex: [256, 256], color: WHITE }
     }
 }
 

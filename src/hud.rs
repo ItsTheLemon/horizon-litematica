@@ -1,5 +1,6 @@
 //! `render/infohud` and the parts of `RenderHandler`, `OverlayRenderer` and MaLiLib's messages drawn
 //! over the game.
+use crate::compat::HostExt;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -172,7 +173,7 @@ pub fn draw(host: &dyn ClientHost, out: &mut dyn DrawContext, gui_hidden: bool) 
     if host.local_player().is_none() {
         return;
     }
-    let screen = host.current_screen().is_some();
+    let screen = host.in_screen();
     if v::ENABLE_RENDERING.on() {
         info_hud(host, out, screen);
         if !screen {
@@ -544,14 +545,13 @@ fn block_lines(host: &dyn ClientHost, out: &mut dyn DrawContext, view: &View, ov
     }
 }
 /// `calculateCompatYShift`: room for Jade's box at the top.
-fn compat_shift(host: &dyn ClientHost) -> i32 {
-    static JADE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if *JADE.get_or_init(|| host.loaded_mod_ids().iter().any(|id| id == "jade")) { 35 } else { 0 }
+fn compat_shift() -> i32 {
+    if crate::compat::has_mod("jade") { 35 } else { 0 }
 }
 /// `renderInventoryOverlays`.
 fn inventories(host: &dyn ClientHost, out: &mut dyn DrawContext, schematic: Option<inv::Inv>, client: Option<inv::Inv>) -> i32 {
     let center = io::BLOCK_INFO_OVERLAY_ALIGNMENT.s() == "center";
-    let shift = compat_shift(host);
+    let shift = compat_shift();
     let off = io::BLOCK_INFO_OVERLAY_OFFSET_Y.i() + if center { 0 } else { shift };
     let left = schematic.map_or(0, |i| i.draw(out, center, false, off) + shift);
     left.max(client.map_or(0, |i| i.draw(out, center, true, off) + shift))
@@ -626,7 +626,7 @@ impl BlockInfo {
     fn place(&self, host: &dyn ClientHost, out: &mut dyn DrawContext, below: i32) {
         let [w, h] = out.size().map(|v| v as i32);
         let off = io::BLOCK_INFO_OVERLAY_OFFSET_Y.i();
-        let y = if io::BLOCK_INFO_OVERLAY_ALIGNMENT.s() == "center" { h / 2 + off } else { below + off + if below > 0 { off } else { compat_shift(host) } };
+        let y = if io::BLOCK_INFO_OVERLAY_ALIGNMENT.s() == "center" { h / 2 + off } else { below + off + if below > 0 { off } else { compat_shift() } };
         self.draw(out, w / 2 - self.width / 2, y);
     }
     pub fn draw(&self, out: &mut dyn DrawContext, x: i32, y: i32) {

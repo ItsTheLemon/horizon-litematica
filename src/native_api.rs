@@ -88,6 +88,11 @@ pub trait Native {
     fn ender_items(&self) -> Vec<ItemStack>;
     /// How long the line over the hotbar stays.
     fn overlay_ticks(&mut self, ticks: i32);
+    /// An entity's UUID (0: not known) and `getPickResult`.
+    fn entity_extra(&self, id: u32) -> (u128, Option<ItemStack>);
+    /// The player's 36 slots, the hotbar first; and two of them changing places, in the own menu.
+    fn inventory(&self) -> Vec<Option<ItemStack>>;
+    fn swap_inventory(&mut self, from: usize, hotbar: usize);
     fn send_payload(&mut self, channel: &str, data: Vec<u8>);
     /// `DebugQueryHandler`'s packets.
     fn query_tag(&mut self, id: i32, of: crate::servux::Of);

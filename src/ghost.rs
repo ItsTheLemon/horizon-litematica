@@ -62,18 +62,18 @@ pub fn from_game(id: u32) -> St {
 }
 
 /// Collision faces, read once a setting asks for them.
-pub fn init_full(host: &dyn mod_api::ClientHost) {
-    use mod_api::{HostBlockStates, StateCollision};
+pub fn init_full() {
+    use crate::compat::StateCollision;
     if FULL.get().is_some() || !v::OVERLAY_REDUCED_INNER_SIDES.on() || !v::SCHEMATIC_OVERLAY_MODEL_SIDES.on() {
         return;
     }
-    let api = host.block_states();
+    let Some(api) = crate::compat::engine() else { return };
     let n = IDS.get().map_or(0, |i| i.0.len());
     let full = (0..n as u32)
         .map(|i| {
             let boxes = match api.collision(St(i).game()) {
-                Some(StateCollision::Fixed(b) | StateCollision::Contextual(b)) => b,
-                _ => vec![],
+                StateCollision::Fixed(b) | StateCollision::Contextual(b) => b,
+                StateCollision::Positional => vec![],
             };
             Dir::ALL.iter().enumerate().fold(0, |m, (k, d)| m | u8::from(face_full(&boxes, *d)) << k)
         })
@@ -670,6 +670,8 @@ pub fn active() -> bool {
 /// How far the frame's block outline is (`mixin/outline_drawn.rs`): 0 none of ours, 1 the game wants
 /// one, 2 it wants none, 3 made up for the ghosts, 4 asking the game, 5 the game's own.
 pub static STEP: AtomicU8 = AtomicU8::new(0);
+/// `outline_pick.rs` gave the frame its block, and the frame is about to ask whether the player may build there.
+pub static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Whether the game's own outline is to be drawn.
 pub fn own_outline() -> bool {

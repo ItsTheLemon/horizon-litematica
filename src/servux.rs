@@ -1,5 +1,6 @@
 //! `EntityDataManager`, `ServuxLitematicaHandler`, `ServuxLitematicaPacket` and `InfoHudSync`: what a
 //! server tells about its block entities and entities, and the tasks a Servux server does itself.
+use crate::compat::HostExt;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{Read, Write};
 use std::sync::{Mutex, MutexGuard};
@@ -726,7 +727,7 @@ impl Sync {
 pub fn tick(n: &mut dyn Native) {
     let inbox = std::mem::take(&mut *INBOX.lock().unwrap_or_else(|e| e.into_inner()));
     let session = n.host().client_session();
-    let world = session.client_level().is_some();
+    let world = n.host().client_level().is_some();
     let integrated = session.client_server().is_some_and(|s| s.integrated_local);
     let mut s = sync();
     if !world {

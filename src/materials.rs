@@ -1,4 +1,5 @@
 //! `materials/`: what a placement, a schematic, an area or a hand written list needs.
+use crate::compat::{HostExt, StackExt};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -321,8 +322,9 @@ struct Seen {
     bounds: [[f64; 3]; 2],
     pick: Option<ItemStack>,
 }
-fn client_entities(host: &dyn ClientHost, b: &Bb) -> Vec<Seen> {
-    let Some(level) = host.client_session().client_level() else { return vec![] };
+fn client_entities(n: &dyn Native, b: &Bb) -> Vec<Seen> {
+    let host = n.host();
+    let Some(level) = host.client_level() else { return vec![] };
     let (lo, hi) = (b.min.map(f64::from), b.max.map(|v| f64::from(v) + 1.0));
     level
         .entities_in(host, lo, hi)
@@ -331,14 +333,15 @@ fn client_entities(host: &dyn ClientHost, b: &Bb) -> Vec<Seen> {
         .filter_map(|e| {
             let kind = e.kind(host)?.id(host).to_string();
             (kind != "minecraft:player").then_some(())?;
-            Some(Seen { kind, uuid: e.known_uuid(host).unwrap_or(0), pos: e.position(host)?, bounds: e.bounding_box(host)?, pick: e.pick_result(host) })
+            let (uuid, pick) = n.entity_extra(e.id());
+            Some(Seen { kind, uuid, pos: e.position(host)?, bounds: e.bounding_box(host)?, pick })
         })
         .collect()
 }
 fn schematic_entity(host: &dyn ClientHost, n: &crate::nbt::Compound) -> Option<Seen> {
     let kind = n.str_or("id", "").to_string();
     let pos = n.vec3d("Pos")?;
-    let (w, h) = host.entity_type_dimensions(&kind).map_or((0.0, 0.0), |d| (f64::from(d.width) / 2.0, f64::from(d.height)));
+    let (w, h) = crate::compat::engine().and_then(|e| e.entity_size(&kind)).map_or((0.0, 0.0), |[w, h]| (f64::from(w) / 2.0, f64::from(h)));
     Some(Seen {
         uuid: crate::schematic::world_ops::uuid_of(n),
         pos,
@@ -352,7 +355,7 @@ pub fn pick_of(host: &dyn ClientHost, kind: &str, n: &crate::nbt::Compound) -> O
     let own = |id: &str| pick::stack_of(host, id, 1);
     match kind {
         "minecraft:item_frame" | "minecraft:glow_item_frame" => {
-            n.get("Item").and_then(|t| t.as_compound()).filter(|c| !c.is_empty()).and_then(|c| ItemStack::from_saved_nbt(host, &c.to_game())).or_else(|| own(kind))
+            n.get("Item").and_then(|t| t.as_compound()).filter(|c| !c.is_empty()).and_then(|c| ItemStack::from_nbt(host, &c.to_game())).or_else(|| own(kind))
         }
         "minecraft:leash_knot" => own("minecraft:lead"),
         "minecraft:spawner_minecart" => own("minecraft:minecart"),
@@ -365,14 +368,14 @@ pub fn pick_of(host: &dyn ClientHost, kind: &str, n: &crate::nbt::Compound) -> O
 impl Count for Counter {
     fn chunk(&mut self, game: &mut dyn Native, _c: C, boxes: &[Bb]) {
         let host = game.host();
-        let Some(level) = host.client_session().client_level() else { return };
+        let Some(level) = host.client_level() else { return };
         let t = &mut self.tally;
         for b in boxes.iter().filter_map(|b| self.range.clamp(b)) {
             if self.area {
                 for p in b.iter() {
                     *t.total.entry(crate::trace::client_state(host, level, p)).or_default() += 1;
                 }
-                let l = client_entities(host, &b).into_iter().filter(|e| b.contains(e.pos.map(|v| v.floor() as i32)));
+                let l = client_entities(&*game, &b).into_iter().filter(|e| b.contains(e.pos.map(|v| v.floor() as i32)));
                 t.entities[0].extend(l.filter_map(|e| Some((e.kind, e.pick?))));
                 continue;
             }
@@ -392,7 +395,7 @@ impl Count for Counter {
                     *t.mismatch.entry(s).or_default() += 1;
                 }
             }
-            count_entities(t, &b, &client_entities(host, &b), &ghosts.iter().filter_map(|n| schematic_entity(host, n)).collect::<Vec<_>>());
+            count_entities(t, &b, &client_entities(&*game, &b), &ghosts.iter().filter_map(|n| schematic_entity(host, n)).collect::<Vec<_>>());
         }
     }
     fn done(self: Box<Self>, game: &mut dyn Native, finished: bool) {
@@ -531,7 +534,7 @@ fn available(host: &dyn ClientHost) -> HashMap<ItemKey, i32> {
     let mut out = HashMap::new();
     let mut add = |k: ItemKey, n: i32| *out.entry(k).or_default() += n;
     let ender = if g::MATERIAL_LIST_COUNT_ENDER_CACHE.on() { crate::inv::ender() } else { vec![] };
-    for s in pick::inventory(host).into_iter().flatten().chain(ender) {
+    for s in crate::compat::inventory().into_iter().flatten().chain(ender) {
         let (bundle, inside) = (is_bundle(host, &s), s.contained_stacks(host));
         if !inside.is_empty() && bundle {
             bundle_counts(host, &s, &mut add);

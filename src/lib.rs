@@ -3,6 +3,7 @@
 #[allow(clippy::all)]
 pub mod malilib;
 pub mod actors;
+pub mod compat;
 pub mod app;
 pub mod blocks;
 pub mod boxes;
@@ -13,6 +14,7 @@ pub mod jmap;
 #[macro_use]
 pub mod lang;
 mod logger;
+use crate::compat::{HostExt, TextExt};
 pub use logger::connect as connect_log;
 pub mod msg;
 pub mod nbt;
@@ -53,19 +55,27 @@ pub mod recipes;
 
 use mod_api::{ClientHost, ClientTickPostEvent, Hooks};
 
+/// A block of the client's world was written.
+pub fn block_changed(pos: pos::P) {
+    for v in app::lock().verifiers.values_mut() {
+        v.block_changed(pos);
+    }
+}
+
 #[derive(Default)]
 pub struct Litematica;
 
 #[mod_api::horizon_mod]
 impl Hooks for Litematica {
-    fn register(&self, _r: &mut dyn mod_api::Registrar, _cx: &mod_api::RegistrationContext) {
+    fn register(&self, _r: &mut dyn mod_api::Registrar, cx: &mod_api::RegistrationContext) {
+        compat::set_mods(cx.mods().ids());
         logger::install();
     }
     fn client_tick_post(&self, host: &mut dyn ClientHost, _event: &mut ClientTickPostEvent) {
-        input::SCREEN_BEFORE.store(host.current_screen().is_some(), std::sync::atomic::Ordering::Relaxed);
+        input::SCREEN_BEFORE.store(host.in_screen(), std::sync::atomic::Ordering::Relaxed);
         app::lock().tick(&*host);
         gui::tick(host);
-        msg::flush(host);
+        msg::flush();
     }
     fn register_debug_entries(&self, _context: &mod_api::RegistrationContext, event: &mut mod_api::RegisterDebugEntriesEvent<'_>) {
         if debug::mode() == "vanilla" {
@@ -74,16 +84,11 @@ impl Hooks for Litematica {
     }
     fn debug_entry_lines(&self, host: &dyn ClientHost, event: &mut mod_api::DebugEntryLinesEvent<'_>) {
         if event.id == debug::ENTRY && debug::mode() == "vanilla" {
-            event.lines.extend(debug::lines(host.client_session().client_level().is_some()));
+            event.lines.extend(debug::lines(host.client_level().is_some()));
         }
     }
     fn client_chat(&self, host: &mut dyn ClientHost, event: &mut mod_api::ClientChatEvent<'_>) -> mod_api::Flow {
         if pm::command(&*host, &event.message) { mod_api::Flow::Cancel } else { mod_api::Flow::Continue }
-    }
-    fn client_block_changed(&self, _host: &dyn ClientHost, event: &mut mod_api::ClientBlockChangedEvent) {
-        for v in app::lock().verifiers.values_mut() {
-            v.block_changed([event.pos.x, event.pos.y, event.pos.z]);
-        }
     }
     fn render_level_stage(&self, host: &dyn ClientHost, event: &mut mod_api::RenderLevelStageEvent<'_>) {
         if st::ready() && event.stage == mod_api::RenderLevelStage::AfterLevel {
@@ -97,6 +102,7 @@ impl Hooks for Litematica {
         }
     }
     fn screen_render_post(&self, host: &dyn ClientHost, event: &mut mod_api::ScreenRenderPostEvent<'_>) {
+        gui::take_dropped(host);
         gui::draw(host, &mut *event.draw, event.screen.mouse);
         if st::ready() {
             hud::highlight_slots(host, &mut *event.draw);
@@ -119,9 +125,6 @@ impl Hooks for Litematica {
     }
     fn screen_char_typed_pre(&self, host: &dyn ClientHost, e: &mut mod_api::ScreenCharTypedPreEvent<'_>) -> mod_api::Flow {
         gui::typed(host, e.c)
-    }
-    fn screen_files_dropped(&self, host: &dyn ClientHost, e: &mut mod_api::ScreenFilesDroppedEvent<'_>) {
-        gui::dropped(host, e.paths);
     }
     fn screen_closing(&self, host: &dyn ClientHost, _event: &mut mod_api::ScreenClosingEvent<'_>) {
         gui::closing(host);

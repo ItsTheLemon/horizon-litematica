@@ -129,14 +129,14 @@ pub fn file(key: &str, f: &std::path::Path) {
     });
 }
 /// `printActionbarMessage` and `sendVanillaMessage` both go over the hotbar.
-pub fn flush(host: &mut dyn mod_api::ClientHost) {
+pub fn flush() {
     let (bar, chat) = {
         let mut q = QUEUE.lock().unwrap();
         (q.bar.take(), std::mem::take(&mut q.chat))
     };
     let on = crate::cfg::malilib().bool("Generic", "enableActionbarMessages", true);
     for t in bar.map(|b| b.0).filter(|_| on).into_iter().chain(chat) {
-        host.show_action_bar(mod_api::Text::literal(t));
+        crate::compat::show_action_bar(t);
         // `ACTIONBAR_HUD_TICKS.isModified()`.
         let ticks = crate::cfg::malilib().int("Generic", "actionbarHudTicks", 60).clamp(1, 240) as i32;
         if ticks != 60 {

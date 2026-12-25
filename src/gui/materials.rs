@@ -1,4 +1,5 @@
 //! `GuiMaterialList`, `WidgetListMaterialList` and `WidgetMaterialListEntry`.
+use crate::compat::TextExt;
 use std::sync::atomic::AtomicI32;
 
 use mod_api::ClientHost;

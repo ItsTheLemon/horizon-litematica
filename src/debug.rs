@@ -1,4 +1,5 @@
 //! `LitematicaDebugHud`: the lines under F3.
+use crate::compat::HostExt;
 use mod_api::ClientHost;
 
 use crate::app;
@@ -95,6 +96,6 @@ pub fn insert(host: &dyn ClientHost, left: &mut Vec<String>) {
         return;
     }
     let at = left.len().saturating_sub(3);
-    let lines = lines(host.client_session().client_level().is_some());
+    let lines = lines(host.client_level().is_some());
     left.splice(at..at, lines);
 }

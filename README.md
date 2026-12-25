@@ -12,14 +12,9 @@ A port of the Fabric mod [Litematica](https://modrinth.com/mod/litematica) by **
 
 ## Download
 
-| Minecraft | Made for | Release | File |
-| --- | --- | --- | --- |
-| **26.4.1** | Horizon Nightly 2026-12-24 (`ee172b7`) | [0.29.2-h1](https://github.com/ItsTheLemon/horizon-litematica/releases/tag/v0.29.2-h1) | [litematica-0.29.2-h1.hmod](https://github.com/ItsTheLemon/horizon-litematica/releases/download/v0.29.2-h1/litematica-0.29.2-h1.hmod) |
-| **26.3** | Horizon Nightly 2026-12-20 (`c666da0`) | [0.29.2-26.3-h1](https://github.com/ItsTheLemon/horizon-litematica/releases/tag/v0.29.2-26.3-h1) | [litematica-0.29.2-26.3-h1.hmod](https://github.com/ItsTheLemon/horizon-litematica/releases/download/v0.29.2-26.3-h1/litematica-0.29.2-26.3-h1.hmod) |
+This branch and its file, [`litematica-0.29.2-26.3-nov22.hmod`](https://github.com/ItsTheLemon/horizon-litematica/releases/tag/v0.29.2-26.3-nov22), are made for **Horizon Nightly 2026-11-22** (`2b77287`, Minecraft 26.3) and work only on that build.
 
-Pick the file for the Horizon build you play on. Each file works only on the build it names.
-
-**About the 26.3 file:** Horizon's launcher builds native mods only for the newest Nightlies, which are all Minecraft 26.4.1 (checked on 24 December 2026). The 26.3 file is for people who run their own developer build of Nightly 2026-12-20. With the normal launcher, take the 26.4.1 file.
+Horizon's launcher builds native mods only for the newest Nightlies, so this file is for people who run their own developer build of Nightly 2026-11-22. For the other Horizon versions, take the file from the [releases page](https://github.com/ItsTheLemon/horizon-litematica/releases).
 
 ## About
 
@@ -223,7 +218,7 @@ That is up to the server. Easy place helps you place blocks, and some servers do
 2. Put it in the `horizon-native-mods` folder of your instance and turn it on in the Horizon launcher.
 3. Start the game. The launcher builds the mod and asks you to allow native code. Native mods run with your user rights, so only allow ones you trust. All the source is here to read.
 
-**Build it yourself:** `horizon-launcher native-build path/to/horizon-litematica`. The `main` branch is for Minecraft 26.4.1, and the [`mc-26.3`](https://github.com/ItsTheLemon/horizon-litematica/tree/mc-26.3) branch is for 26.3.
+**Build it yourself:** `horizon-launcher native-build path/to/horizon-litematica`. This branch is for Horizon Nightly 2026-11-22.
 
 ## Credits
 

@@ -1,4 +1,5 @@
 //! `EasyPlaceUtils`, the easy place parts of `WorldUtils`, and what `PlacementHandler` sends.
+use crate::compat::HostExt;
 use std::sync::{Mutex, atomic::{AtomicBool, Ordering::Relaxed}};
 use std::time::{Duration, Instant};
 
@@ -348,7 +349,7 @@ pub fn placement_facing(schematic: St, side: Dir, client: St) -> Dir {
 /// `applyPlacementProtocolAll`: `Err` when the placement must fail, else where to click instead.
 pub fn attached(n: &mut dyn Native, p: P, s: St, hit: V) -> Result<Option<Click>, ()> {
     let host = n.host();
-    let Some(level) = host.client_session().client_level() else { return Err(()) };
+    let Some(level) = host.client_level() else { return Err(()) };
     let at = |p: P| trace::client_state(host, level, p);
     let id = s.id();
     let skull = id.ends_with("_skull") || id.ends_with("_head") && id != "piston_head";
@@ -415,7 +416,7 @@ pub fn handle(n: &mut dyn Native) -> bool {
 /// `WorldUtils.easyPlaceOnUseTick`: the use key held down.
 pub fn use_tick(n: &mut dyn Native) {
     // `ClientTickHandler`: not with a screen open.
-    if n.host().current_screen().is_some() {
+    if n.host().in_screen() {
         return;
     }
     if crate::printer::get().is_some_and(|p| (p.use_tick)(n)) {

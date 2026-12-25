@@ -1,4 +1,5 @@
 //! `PmCommand` ("#pm" in the chat) and the sign text of `WorldUtils.insertSignTextFromSchematic`.
+use crate::compat::{HostExt, TextExt};
 use mod_api::ClientHost;
 
 use crate::cfg::Get;
@@ -85,5 +86,5 @@ fn say(line: String) {
 
 /// The plain text of a saved text component.
 pub fn component_text(host: &dyn mod_api::ClientHost, tag: &crate::nbt::Tag) -> String {
-    host.text_from_nbt(&crate::nbt::tag_to_game(tag)).ok().flatten().map_or_else(String::new, |t| t.plain())
+    host.text_from_nbt(&crate::nbt::tag_to_game(tag)).map_or_else(String::new, |t| t.plain())
 }

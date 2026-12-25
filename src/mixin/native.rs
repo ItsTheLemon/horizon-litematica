@@ -9,6 +9,7 @@ use horizon_client::mesher::Mesher;
 use horizon_client::streaming::WorkerContext;
 use horizon_core::position::BlockPos;
 use horizon_world::registry::BlockStateId;
+use mod_litematica::compat::{self, HostExt as _};
 use mod_litematica::ghost::{self, Built, Face, Facts, Input};
 use mod_litematica::pos::{Bb, Dir, P};
 
@@ -164,7 +165,6 @@ fn build(i: Input, mut f: GameFacts, look: Look) -> Built {
                 leaf_culling: Default::default(),
                 hidden_states: &[],
                 part_tables: &c.part_tables,
-                model_data: &[],
                 assets: &c.assets,
                 render: &c.render,
                 tables: &c.tables,
@@ -214,9 +214,135 @@ fn write_log(level: u8, line: &str) {
         _ => log::info!("{line}"),
     }
 }
+fn slots(game: &Game<'_>) -> Vec<Option<ItemStack>> {
+    use horizon_gameplay::api_values::TryIntoApi;
+    game.inventory.iter().take(36).map(|s| s.clone()?.try_into_api().ok()).collect()
+}
+
+/// `mod_litematica::compat::Engine`: the game's own tables, which the mod API of this build does not show.
+struct Tables {
+    res: Arc<crate::game::Resources>,
+    /// By the game's number, and back.
+    states: Vec<Option<mod_api::BlockState>>,
+    ids: std::collections::HashMap<mod_api::BlockState, u32>,
+    turns: Option<&'static horizon_world::worldgen::structure::StateTransforms>,
+    /// `entity-types.json`.
+    sizes: std::collections::HashMap<String, [f32; 2]>,
+}
+impl Tables {
+    fn of(game: &Game<'_>) -> Option<Self> {
+        use horizon_gameplay::api_values::TryIntoApi;
+        BlockStateId(0).try_into_api().ok()?;
+        let states: Vec<Option<mod_api::BlockState>> = (0..game.res.facts().states.len() as u32).map(|i| BlockStateId(i).try_into_api().ok()).collect();
+        let rows = std::fs::read(game.options.resources.join("entity-types.json")).ok();
+        let rows = rows.and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).unwrap_or_default();
+        let sizes = rows.as_object().into_iter().flatten().filter_map(|(id, r)| {
+            let id = if id.contains(':') { id.clone() } else { format!("minecraft:{id}") };
+            Some((id, [r.get("width")?.as_f64()? as f32, r.get("height")?.as_f64()? as f32]))
+        });
+        Some(Self {
+            res: game.res.clone(),
+            ids: states.iter().enumerate().filter_map(|(i, s)| Some(((*s)?, i as u32))).collect(),
+            turns: game.state_transforms(),
+            sizes: sizes.collect(),
+            states,
+        })
+    }
+    fn id(&self, s: mod_api::BlockState) -> Option<BlockStateId> {
+        self.ids.get(&s).map(|i| BlockStateId(*i))
+    }
+    fn back(&self, s: BlockStateId) -> Option<mod_api::BlockState> {
+        *self.states.get(s.0 as usize)?
+    }
+}
+impl compat::Engine for Tables {
+    fn is_air(&self, s: mod_api::BlockState) -> bool {
+        self.id(s).is_some_and(|s| self.res.behaviours().is_air(s))
+    }
+    fn is_redstone_conductor(&self, s: mod_api::BlockState) -> bool {
+        self.id(s).is_some_and(|s| self.res.behaviours().facts(s).flags & horizon_world::level::data::state_flags::CONDUCTOR != 0)
+    }
+    fn lets_sky_through(&self, s: mod_api::BlockState) -> bool {
+        self.id(s).is_some_and(|s| self.res.facts().get(s).skylight_down)
+    }
+    fn collision(&self, s: mod_api::BlockState) -> compat::StateCollision {
+        use compat::StateCollision as C;
+        let (Some(id), collision) = (self.id(s), self.res.collision()) else { return C::Positional };
+        let fluid = !self.res.behaviours().is_air(id) && collision.has_context_rule(id);
+        let Ok(Some(shape)) = collision.cached_shapes().cached_shape(id) else {
+            // Scaffolding, powder snow and fluids have rules of their own; anything else asks its place.
+            return if fluid { C::Contextual(vec![]) } else { C::Positional };
+        };
+        let boxes = shape.boxes().iter().map(|b| {
+            let (a, b) = (b.min_position(), b.max_position());
+            [a.x, a.y, a.z, b.x, b.y, b.z]
+        });
+        if fluid { C::Contextual(boxes.collect()) } else { C::Fixed(boxes.collect()) }
+    }
+    fn rotated(&self, s: mod_api::BlockState, r: mod_api::StructureRotation) -> Option<mod_api::BlockState> {
+        use horizon_world::worldgen::structure::Rotation as R;
+        let r = match r {
+            mod_api::StructureRotation::Clockwise90 => R::Clockwise90,
+            mod_api::StructureRotation::Clockwise180 => R::Clockwise180,
+            mod_api::StructureRotation::Counterclockwise90 => R::Counterclockwise90,
+            _ => R::None,
+        };
+        self.back(self.turns?.rotate(self.id(s)?, r))
+    }
+    fn mirrored(&self, s: mod_api::BlockState, m: mod_api::StructureMirror) -> Option<mod_api::BlockState> {
+        use horizon_world::worldgen::structure::Mirror as M;
+        let m = match m {
+            mod_api::StructureMirror::LeftRight => M::LeftRight,
+            mod_api::StructureMirror::FrontBack => M::FrontBack,
+            _ => M::None,
+        };
+        self.back(self.turns?.mirror(self.id(s)?, m))
+    }
+    fn fix_state(&self, version: i32, nbt: horizon_core::nbt::Compound) -> Option<horizon_core::nbt::Compound> {
+        use horizon_core::nbt::Tag;
+        // As the block of a falling block, which has been a state since 1.13; the older ones are `convert.rs`'s.
+        let block = Tag::Compound(nbt);
+        let entity = [("id".into(), Tag::String("minecraft:falling_block".into())), ("BlockState".into(), block)].into_iter().collect();
+        match horizon_world::datafix::upgrade_entity(version.max(1452), entity).ok()?.get(&"BlockState".into())? {
+            Tag::Compound(c) => Some(c.clone()),
+            _ => None,
+        }
+    }
+    fn fix_block_entity(&self, version: i32, nbt: horizon_core::nbt::Compound) -> Option<horizon_core::nbt::Compound> {
+        horizon_world::datafix::upgrade_block_entity(version, nbt).ok()
+    }
+    fn fix_entity(&self, version: i32, nbt: horizon_core::nbt::Compound) -> Option<horizon_core::nbt::Compound> {
+        horizon_world::datafix::upgrade_entity(version, nbt).ok()
+    }
+    fn entity_size(&self, id: &str) -> Option<[f32; 2]> {
+        self.sizes.get(id).copied()
+    }
+    fn text_json(&self, tag: &horizon_core::nbt::Tag) -> String {
+        horizon_client::lan::conn::component_json(tag)
+    }
+    fn cursor(&self, shape: compat::CursorShape) {
+        use horizon_client::widgets::Cursor as C;
+        horizon_client::widgets::request_cursor(match shape {
+            compat::CursorShape::PointingHand => C::PointingHand,
+            compat::CursorShape::Ibeam => C::Ibeam,
+            compat::CursorShape::NotAllowed => C::NotAllowed,
+            compat::CursorShape::ResizeEw => C::ResizeEw,
+        });
+    }
+}
+
 pub(crate) fn tick(game: &mut Game<'_>) {
     static LOG: std::sync::Once = std::sync::Once::new();
     LOG.call_once(|| mod_litematica::connect_log(write_log));
+    if compat::engine().is_none()
+        && let Some(e) = Tables::of(game)
+    {
+        compat::set_engine(|| Box::new(e));
+    }
+    compat::set_inventory(slots(game));
+    for line in compat::take_action_bar() {
+        game.titles.set_overlay(horizon_client::text::Text::literal(line), false);
+    }
     if ghost::need_ids() {
         use horizon_gameplay::api_values::TryIntoApi;
         let facts = game.res.facts();
@@ -229,7 +355,7 @@ pub(crate) fn tick(game: &mut Game<'_>) {
     mod_litematica::app::set_env(mod_litematica::app::Env {
         loaded: game.world.chunks.iter().map(|(k, _)| *k).collect(),
         view_distance: game.settings.render_distance as i32,
-        y: (y.min_y, y.min_y + y.sections as i32 * 16 - 1),
+        y: (y.min_y(), y.max_y() - 1),
     });
     let watched = mod_litematica::app::watched_chunks();
     if watched.is_empty() {
@@ -281,7 +407,7 @@ use horizon_client::first_person::Hand;
 use horizon_client::{block_entity_item, item_data};
 use horizon_core::nbt as gnbt;
 use horizon_core::position::BlockPos as GamePos;
-use horizon_world::level::{BlockEntityNeighbors, LevelAccess, PlacementContext, PlacementSource, Ticks, classes::Class};
+use horizon_world::level::{BlockEntityNeighbors, LevelAccess, Ticks, classes::Class};
 use mod_api::{ClientHost, ItemKey, ItemStack};
 use mod_litematica::native_api::{Click, Native, Used, forced};
 use mod_litematica::nbt::Compound;
@@ -322,14 +448,18 @@ fn clone_name(name: &str) -> Option<&'static str> {
     })
 }
 /// The blocks around a place in either world, as the level a block reads its placement state from.
+/// Any block that nothing replaces.
+static BEDROCK: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
 struct Schematic {
+    /// The answer to the first question.
+    first: std::cell::Cell<Option<u32>>,
     states: std::collections::HashMap<P, u32>,
     random: horizon_core::random::LegacyRandom,
 }
 impl BlockEntityNeighbors for Schematic {}
 impl LevelAccess for Schematic {
     fn block_state(&self, p: GamePos) -> BlockStateId {
-        BlockStateId(self.states.get(&[p.x, p.y, p.z]).copied().unwrap_or(0))
+        BlockStateId(self.first.take().or_else(|| self.states.get(&[p.x, p.y, p.z]).copied()).unwrap_or(0))
     }
     fn set_raw(&mut self, _: GamePos, _: BlockStateId) -> Option<BlockStateId> {
         None
@@ -372,14 +502,14 @@ impl<'b> Here<'_, 'b> {
     /// The client's level, only to read.
     fn read(&self) -> Option<crate::game::native_level_signals::ReadLevel<'_, 'b>> {
         let host: &dyn ClientHost = &*self.0;
-        let level = host.client_session().client_level()?;
+        let level = host.client_level()?;
         Some(crate::game::native_level_signals::ReadLevel { game: &*self.0, level })
     }
     /// `MultiPlayerGameMode.startDestroyBlock` and `continueDestroyBlock` on a block that need not be looked at.
     fn dig(&mut self, p: P, side: Dir, start: bool) -> bool {
         let at = std::array::from_fn(|i| f64::from(p[i]) + 0.5 + 0.5 * f64::from(side.vec()[i]));
         *forced() = Some(Click { pos: p, side, at });
-        let done = self.0.remote_mining(start);
+        let done = crate::game::remote::litematica_remote::mining(&mut *self.0, start);
         *forced() = None;
         done
     }
@@ -409,7 +539,7 @@ impl Native for Here<'_, '_> {
         mod_litematica::easy::sent(click.pos, click.at[0]);
         *forced() = Some(click);
         mod_litematica::native_api::SWUNG.store(false, std::sync::atomic::Ordering::Relaxed);
-        let done = self.0.remote_use_block(hand);
+        let done = crate::game::remote::litematica_remote::use_block(&mut *self.0, hand);
         *forced() = None;
         match (done, mod_litematica::native_api::SWUNG.load(std::sync::atomic::Ordering::Relaxed)) {
             (true, true) => Used::Success,
@@ -479,19 +609,22 @@ impl Native for Here<'_, '_> {
         }
         let item = item.map_or(String::new(), |i| i.id(&*self.0).to_string());
         let behaviours = self.0.res.behaviours();
-        let context = PlacementContext {
-            pos: GamePos::new(pos[0], pos[1], pos[2]),
-            hit_pos: GamePos::new(click.pos[0], click.pos[1], click.pos[2]),
+        let context = horizon_world::level::PlaceContext {
+            clicked_pos: GamePos::new(click.pos[0], click.pos[1], click.pos[2]),
             face: direction(click.side),
             hit: horizon_core::geometry::Vec3::new(click.at[0], click.at[1], click.at[2]),
             inside: false,
-            source: PlacementSource::Player { yaw: look.0, pitch: look.1, sneaking: look.2 },
+            yaw: look.0,
+            pitch: look.1,
+            sneaking: look.2,
             item,
-            replace_clicked: replace,
+            can_use_game_master_blocks: false,
         };
-        let mut level = Schematic { states, random: horizon_core::random::LegacyRandom::new(0) };
+        // This build works out by itself whether the clicked block is replaced, by the first state it asks for.
+        let first = std::cell::Cell::new(Some(if replace { 0 } else { BEDROCK.get_or_init(|| ghost::game_id(mod_litematica::st::block("minecraft:bedrock").unwrap_or(block))).to_owned() }));
+        let mut level = Schematic { first, states, random: horizon_core::random::LegacyRandom::new(0) };
         let id = behaviours.block(BlockStateId(ghost::game_id(block)));
-        behaviours.state_for_placement_context(&mut level, &Ticks::default(), id, &context).map(|s| ghost::from_game(s.0))
+        behaviours.state_for_placement(&mut level, &mut Ticks::default(), id, &context).map(|s| ghost::from_game(s.0))
     }
 
     fn survives(&mut self, p: P, s: St) -> bool {
@@ -504,11 +637,33 @@ impl Native for Here<'_, '_> {
         self.0.options.player_name()
     }
     fn face_sturdy(&self, p: P, side: Dir, kind: mod_api::SupportType) -> bool {
-        self.read().and_then(|l| mod_api::LevelHost::face_sturdy(&l, p, [mod_api::BlockFace::Down, mod_api::BlockFace::Up, mod_api::BlockFace::North, mod_api::BlockFace::South, mod_api::BlockFace::West, mod_api::BlockFace::East][side as usize], kind)).unwrap_or(false)
+        use horizon_client::collisions::SceneCollisions;
+        use horizon_world::{block_support::SupportType, dynamic_support::DynamicSupport};
+        let world = &self.0.world;
+        if !world.is_loaded_at(p[0], p[1], p[2]) {
+            return false;
+        }
+        let (state, side, b) = (world.block(p[0], p[1], p[2]), direction(side), self.0.res.behaviours());
+        if b.has_cached_support(state) {
+            return match kind {
+                mod_api::SupportType::Center => b.is_face_sturdy_center(state, side),
+                mod_api::SupportType::Rigid => b.is_face_sturdy_rigid(state, side),
+                _ => b.is_face_sturdy(state, side),
+            };
+        }
+        let binding = self.0.res.collision();
+        let Some(dynamic) = binding.registry().state(state).and_then(|s| DynamicSupport::from_state(s).ok()?) else { return false };
+        let kind = match kind {
+            mod_api::SupportType::Center => SupportType::Center,
+            mod_api::SupportType::Rigid => SupportType::Rigid,
+            _ => SupportType::Full,
+        };
+        dynamic.is_face_sturdy(&mut SceneCollisions { world, binding, subject: None }, p, side, kind).unwrap_or(false)
     }
     fn face_full(&self, p: P, side: Dir) -> bool {
         // `Block.isFaceFull` of the collision shape, on the pixel grid shapes are made of.
-        let Some(boxes) = self.read().and_then(|l| mod_api::LevelHost::collision_shape(&l, p)) else { return false };
+        let Some(shape) = self.0.world.is_loaded_at(p[0], p[1], p[2]).then(|| self.0.block_collision_shape_in(&self.0.world, p)) else { return false };
+        let boxes: Vec<[f64; 6]> = shape.boxes().iter().map(|b| (b.min_position(), b.max_position())).map(|(a, b)| [a.x, a.y, a.z, b.x, b.y, b.z]).collect();
         let k = side as usize;
         let (axis, high) = ([1, 2, 0][k / 2], k % 2 == 1);
         let (u, v) = [(1, 2), (0, 2), (0, 1)][axis];
@@ -534,10 +689,10 @@ impl Native for Here<'_, '_> {
         self.0.with_level(|b, level, ticks| b.signals(&*level, &*ticks).has_neighbor_signal(GamePos::new(p[0], p[1], p[2])))
     }
     fn conductor(&self, s: St) -> bool {
-        mod_api::BlockStates::of(&*self.0).is_redstone_conductor(s.game()).unwrap_or(false)
+        compat::engine().is_some_and(|e| e.is_redstone_conductor(s.game()))
     }
     fn lets_sky_through(&self, s: St) -> bool {
-        mod_api::BlockStates::of(&*self.0).propagates_skylight_down(s.game()).unwrap_or(false)
+        compat::engine().is_some_and(|e| e.lets_sky_through(s.game()))
     }
     fn beacon_shines(&self, p: P) -> bool {
         matches!(self.0.world.block_entities.get(&(p[0], p[1], p[2])), Some(horizon_client::containers::BlockEntity::Beacon(b)) if b.levels > 0 && !b.sections.is_empty())
@@ -552,27 +707,26 @@ impl Native for Here<'_, '_> {
     fn set_client_block(&mut self, p: P, s: St) {
         let (x, y, z) = (p[0], p[1], p[2]);
         if self.0.world.loaded(x, z) && self.0.world.shape.contains_y(y) {
-            self.0.set_block(p, ghost::game_id(s) as i32, false);
+            crate::game::remote::litematica_remote::set_block(&mut *self.0, p, ghost::game_id(s) as i32);
         }
     }
     fn hardness(&self, p: P) -> f32 {
         self.0.res.facts().get(self.0.world.block(p[0], p[1], p[2])).hardness
     }
     fn destroy_progress(&mut self, p: P) -> f32 {
-        let state = self.0.world.block(p[0], p[1], p[2]);
-        self.0.destroy_progress_for_state(p, state)
+        self.0.destroy_progress(p)
     }
     fn mining_speed(&self, item: &ItemStack, s: St) -> f32 {
         let Ok(stack) = horizon_gameplay::api_values::stack_value(item) else { return 1.0 };
         let speed = self.0.items().mining_speed(Some(&stack), s.name());
-        let level = item.enchantments().iter().find(|e| e.0 == "minecraft:efficiency").map_or(0, |e| e.1);
+        let level = stack.tag_enchantment_level("minecraft:efficiency");
         if speed > 1.0 && level > 0 { speed + (level * level + 1) as f32 } else { speed }
     }
     fn start_destroy(&mut self, p: P, side: Dir) -> bool {
         self.dig(p, side, true)
     }
     fn continue_destroy(&mut self, p: P, side: Dir) -> bool {
-        self.0.remote_send_carried();
+        crate::game::remote::litematica_remote::send_carried(&mut *self.0);
         self.dig(p, side, false)
     }
     fn stop_destroy(&mut self) {
@@ -592,7 +746,7 @@ impl Native for Here<'_, '_> {
     }
     fn select_slot(&mut self, slot: usize) {
         self.0.selected = slot.min(8);
-        self.0.remote_send_carried();
+        crate::game::remote::litematica_remote::send_carried(&mut *self.0);
     }
     fn swap_slots(&mut self, from: usize, hotbar: usize) {
         let host: &mut dyn ClientHost = &mut *self.0;
@@ -639,7 +793,7 @@ impl Native for Here<'_, '_> {
         self.0.send(Serverbound::MovePlayerRot(MovePlayerRot { yaw, pitch, flags }));
     }
     fn sequence(&self) -> i32 {
-        self.0.remote.as_ref().map_or(0, |r| r.sequence)
+        crate::game::remote::litematica_remote::sequence(&*self.0)
     }
     fn sign_text(&mut self, pos: P, front: bool, lines: [&String; 4]) {
         use horizon_protocol::packets::play::{Serverbound, SignUpdate};
@@ -712,7 +866,7 @@ impl Native for Here<'_, '_> {
     }
     fn client_entities(&self, c: mod_litematica::pos::C, y0: i32, y1: i32) -> Vec<i32> {
         let host: &dyn ClientHost = &*self.0;
-        let Some(level) = host.client_session().client_level() else { return vec![] };
+        let Some(level) = host.client_level() else { return vec![] };
         let (x, z) = (f64::from(c.0 * 16), f64::from(c.1 * 16));
         let l = level.entities_in(host, [x, f64::from(y0), z], [x + 16.0, f64::from(y1) + 1.0, z + 16.0]).unwrap_or_default();
         let player = |e: &mod_api::EntityRef| e.kind(host).is_some_and(|k| k.id(host).to_string() == "minecraft:player");
@@ -722,14 +876,25 @@ impl Native for Here<'_, '_> {
         let mut data = data.clone();
         data.set_block_pos(p);
         let tag = horizon_core::nbt::Tag::Compound(data.to_game());
-        if let Some((key, mut e)) = horizon_client::save::decode_block_entity_for_block(&tag, self.world_state(p).name()) {
-            e.clean_stacks(&self.0.items().component_defaults);
+        if let Some((key, e)) = horizon_client::save::decode_block_entity_for_block(&tag, self.world_state(p).name()) {
             self.0.world.block_entities.insert(key, e);
         }
     }
     fn ender_items(&self) -> Vec<ItemStack> {
         use horizon_gameplay::api_values::TryIntoApi;
         self.0.ender_items.iter().flatten().filter_map(|s| s.clone().try_into_api().ok()).collect()
+    }
+    fn entity_extra(&self, id: u32) -> (u128, Option<ItemStack>) {
+        use horizon_gameplay::api_values::TryIntoApi;
+        let words = self.0.known_resident_entity_uuid_at(self.0.native_level_key(), id).or_else(|| self.0.persist.uuids.get(&id).copied());
+        let uuid = words.map_or(0, |w| w.iter().fold(0, |u, w| u << 32 | u128::from(*w as u32)));
+        (uuid, i32::try_from(id).ok().and_then(|id| self.0.entity_pick_result(id)).and_then(|s| s.try_into_api().ok()))
+    }
+    fn inventory(&self) -> Vec<Option<ItemStack>> {
+        slots(&*self.0)
+    }
+    fn swap_inventory(&mut self, from: usize, hotbar: usize) {
+        self.swap_slots(from, hotbar);
     }
     fn overlay_ticks(&mut self, ticks: i32) {
         self.0.titles.overlay_time = ticks;
@@ -753,7 +918,10 @@ impl Native for Here<'_, '_> {
         let mut out = vec![];
         for c in b.chunks() {
             let Some(chunk) = from.chunk(horizon_core::position::ChunkPos::new(c.0, c.1)) else { continue };
-            for t in chunk.queued().iter().chain(chunk.deferred()) {
+            // The ones read from the save and not started yet, in the order they will start.
+            let waiting = chunk.count() - chunk.queued().len();
+            let waiting: Vec<_> = if waiting == 0 { vec![] } else { chunk.pack(now).into_iter().take(waiting).zip(-(waiting as i64)..).map(|(t, n)| t.unpack(now, n)).collect() };
+            for t in chunk.queued().iter().chain(&waiting) {
                 let p = [t.pos.x, t.pos.y, t.pos.z];
                 if !b.contains(p) {
                     continue;
@@ -991,24 +1159,23 @@ struct Actors {
     key: u64,
     world: horizon_client::world::World,
     tiles: Vec<([i32; 3], u32)>,
-    mobs: Vec<horizon_client::mobs::Mob>,
-    frames: Vec<horizon_client::entities::ItemFrame>,
-    stands: Vec<horizon_client::entities::ArmorStand>,
-    paintings: Vec<horizon_client::entities::Painting>,
-    cushions: Vec<horizon_client::entities::Cushion>,
-    items: Vec<horizon_client::entities::ItemEntity>,
-    boats: Vec<crate::game::boats::Boat>,
-    carts: Vec<crate::game::minecarts::Minecart>,
-    crystals: Vec<crate::game::dragon::Crystal>,
-    projectiles: Vec<horizon_client::projectiles::Projectile>,
+    mobs: horizon_client::join_seq::JoinList<horizon_client::mobs::Mob>,
+    frames: horizon_client::join_seq::JoinList<horizon_client::entities::ItemFrame>,
+    stands: horizon_client::join_seq::JoinList<horizon_client::entities::ArmorStand>,
+    paintings: horizon_client::join_seq::JoinList<horizon_client::entities::Painting>,
+    cushions: horizon_client::join_seq::JoinList<horizon_client::entities::Cushion>,
+    items: horizon_client::join_seq::JoinList<horizon_client::entities::ItemEntity>,
+    boats: horizon_client::join_seq::JoinList<crate::game::boats::Boat, false>,
+    carts: horizon_client::join_seq::JoinList<crate::game::minecarts::Minecart, false>,
+    crystals: horizon_client::join_seq::JoinList<crate::game::dragon::Crystal>,
+    projectiles: horizon_client::join_seq::JoinList<horizon_client::projectiles::Projectile, false>,
     orbs: Vec<horizon_client::entities::ExperienceOrb>,
-    tnts: Vec<crate::game::tnt::PrimedTnt>,
+    tnts: horizon_client::join_seq::JoinList<crate::game::tnt::PrimedTnt>,
     falling: Vec<crate::game::FallingBlock>,
-    tridents: Vec<crate::game::trident::ThrownTrident>,
-    dragons: Vec<crate::game::dragon::Dragon>,
+    tridents: horizon_client::join_seq::JoinList<crate::game::trident::ThrownTrident>,
+    dragons: Vec<crate::game::native_entity_refs::dragon_parts_table::DragonSlot>,
     /// `BaseSpawner.displayEntity` of the schematic's spawners, which nothing ticks.
     spawners: crate::game::spawner::SpawnerState,
-    scratch: crate::game::frames::FrameScratch,
 }
 
 thread_local! {
@@ -1027,23 +1194,22 @@ fn cast(game: &mut Game<'_>, from: &mod_litematica::actors::Actors) -> Actors {
         key: from.key,
         world,
         tiles: vec![],
-        mobs: vec![],
-        frames: vec![],
-        stands: vec![],
-        paintings: vec![],
-        cushions: vec![],
-        items: vec![],
-        boats: vec![],
-        carts: vec![],
-        crystals: vec![],
-        projectiles: vec![],
+        mobs: Default::default(),
+        frames: Default::default(),
+        stands: Default::default(),
+        paintings: Default::default(),
+        cushions: Default::default(),
+        items: Default::default(),
+        boats: Default::default(),
+        carts: Default::default(),
+        crystals: Default::default(),
+        projectiles: Default::default(),
         orbs: vec![],
-        tnts: vec![],
+        tnts: Default::default(),
         falling: vec![],
-        tridents: vec![],
+        tridents: Default::default(),
         dragons: vec![],
         spawners: Default::default(),
-        scratch: Default::default(),
     };
     let ready = |world: &mut horizon_client::world::World, x: i32, z: i32| {
         let at = (x >> 4, z >> 4);
@@ -1069,8 +1235,7 @@ fn cast(game: &mut Game<'_>, from: &mod_litematica::actors::Actors) -> Actors {
         for (k, v) in ["x", "y", "z"].into_iter().zip(p) {
             data.insert(k.into(), Tag::Int(*v));
         }
-        if let Some((key, mut e)) = horizon_client::save::decode_block_entity_for_block(&Tag::Compound(data), &block.name) {
-            e.clean_stacks(&game.items().component_defaults);
+        if let Some((key, e)) = horizon_client::save::decode_block_entity_for_block(&Tag::Compound(data), &block.name) {
             out.world.block_entities.insert(key, e);
         }
     }
@@ -1092,21 +1257,16 @@ fn cast(game: &mut Game<'_>, from: &mod_litematica::actors::Actors) -> Actors {
                     item.insert("components".into(), Tag::Compound(parts.clone()));
                     frame.insert("Item".into(), Tag::Compound(item.clone()));
                 }
-                if let Some(mut f) = saved::item_frame_from_nbt(&tag, id) {
-                    let mut item = f.item.take();
-                    if let Some(s) = item.as_mut() {
-                        game.clean_stack(s);
-                    }
-                    f.set_item(item);
+                if let Some(f) = saved::item_frame_from_nbt(&tag, id) {
                     out.frames.push(f);
                 }
             }
-            "minecraft:armor_stand" => out.stands.extend(saved::armor_stand_from_nbt(&tag, id)),
-            "minecraft:cushion" => out.cushions.extend(saved::cushion_from_nbt(&tag, id)),
-            "minecraft:item" => out.items.extend(saved::item_entity_from_nbt(&tag, id, 0.0)),
+            "minecraft:armor_stand" => { for e in saved::armor_stand_from_nbt(&tag, id) { out.stands.push(e); } },
+            "minecraft:cushion" => { for e in saved::cushion_from_nbt(&tag, id) { out.cushions.push(e); } },
+            "minecraft:item" => { for e in saved::item_entity_from_nbt(&tag, id, 0.0) { out.items.push(e); } },
             "minecraft:painting" => {
                 if let Some((pos, facing, variant)) = saved::painting_from_nbt(&tag)
-                    && let Some(v) = game.painting_variants().saved_or_default(variant.as_deref())
+                    && let Some(v) = game.painting_variants.saved_or_default(variant.as_deref())
                 {
                     out.paintings.push(horizon_client::entities::Painting {
                         attachment_lifetime: Default::default(),
@@ -1118,7 +1278,6 @@ fn cast(game: &mut Game<'_>, from: &mod_litematica::actors::Actors) -> Actors {
                         width: v.width,
                         height: v.height,
                         check_interval: 0,
-                        size_answer: None,
                     });
                 }
             }
@@ -1128,7 +1287,6 @@ fn cast(game: &mut Game<'_>, from: &mod_litematica::actors::Actors) -> Actors {
             "minecraft:tnt" => {
                 if let Some(position) = saved::position(&tag) {
                     out.tnts.push(crate::game::tnt::PrimedTnt {
-                        ticks: 0,
                         used_portal: false,
                         attachment_lifetime: Default::default(),
                         rotation: saved::loaded_rotation(&tag),
@@ -1140,16 +1298,13 @@ fn cast(game: &mut Game<'_>, from: &mod_litematica::actors::Actors) -> Actors {
                         velocity: saved::motion(&tag),
                         fuse: horizon_client::save::number(tag.get("fuse")).map_or(80, |f| f as _),
                         on_ground: true,
-                        support: Default::default(),
                         fall_distance: 0.0,
                         stuck: Default::default(),
                         in_water: false,
                         owner: None,
                         guest: None,
-                        primer: None,
                         power: saved::tnt_power(&tag),
                         block_state: tag.get("block_state").and_then(|v| saved::state_from_nbt(game.pack.assets.registry, v)),
-                        size_answer: None,
                     });
                 }
             }
@@ -1173,11 +1328,9 @@ fn cast(game: &mut Game<'_>, from: &mod_litematica::actors::Actors) -> Actors {
                         drop_item: false,
                         fall_distance,
                         on_ground: true,
-                        support: Default::default(),
                         stuck: Default::default(),
                         damage: horizon_client::falling_block::Damage::from_nbt(&tag, false),
                         saved: None,
-                        size_answer: None,
                     });
                 }
             }
@@ -1195,7 +1348,9 @@ fn cast(game: &mut Game<'_>, from: &mod_litematica::actors::Actors) -> Actors {
                 }
                 if let Some(mut d) = crate::game::dragon::Dragon::from_nbt(&tag, 0) {
                     d.id = id;
-                    out.dragons.push(d);
+                    let mut slot = crate::game::native_entity_refs::dragon_parts_table::DragonSlot::default();
+                    slot.replace(d);
+                    out.dragons.push(slot);
                 }
             }
             // Never ticked, so without a `Display.RenderState`: `DisplayRenderer` draws nothing.
@@ -1208,18 +1363,17 @@ fn cast(game: &mut Game<'_>, from: &mod_litematica::actors::Actors) -> Actors {
             }
             k => {
                 if let Some(kind) = crate::game::minecarts::CartKind::from_id(k) {
-                    out.carts.extend(crate::game::minecarts::Minecart::from_nbt(&tag, id, kind));
+                    { for e in crate::game::minecarts::Minecart::from_nbt(&tag, id, kind) { out.carts.push(e); } }
                 } else if let Some((wood, chest)) = crate::game::boats::any_boat_wood(k) {
                     if let Some((position, _, yaw)) = saved::boat_from_nbt(&tag) {
                         let mut b = crate::game::boats::Boat::new(id, Arc::from(wood), position, yaw);
                         b.pitch = saved::rotation(&tag)[1];
-                        b.previous_pitch = b.pitch;
                         out.boats.push(if chest { b.with_chest() } else { b });
                     }
                 } else if let Some(p) = saved::fireball_from_nbt(&tag, None).or_else(|| saved::throwable_from_nbt(&tag, None)) {
                     out.projectiles.push(p);
                 } else {
-                    out.mobs.extend(saved::mob_from_nbt_remote(&tag, game.res.mob_types(), id, Some(&game.pack.assets.registry)));
+                    { for e in saved::mob_from_nbt_remote(&tag, game.res.mob_types(), id, Some(&game.pack.assets.registry)) { out.mobs.push(e); } }
                 }
             }
         }
@@ -1237,14 +1391,14 @@ fn cast(game: &mut Game<'_>, from: &mod_litematica::actors::Actors) -> Actors {
 }
 
 /// `ClientPacketListener.getCommands`: the names under the root.
-pub(crate) fn commands(c: &horizon_protocol::packets::play::commands::Commands) {
+pub(crate) fn commands(c: &horizon_protocol::packets::play::Commands) {
     let root = usize::try_from(c.root).ok().and_then(|r| c.nodes.get(r));
     let names = root.map(|r| r.children.iter().filter_map(|&i| c.nodes.get(i as usize)).map(|n| n.name.clone()).collect());
     *mod_litematica::tweaks::COMMANDS.lock().unwrap_or_else(|e| e.into_inner()) = names;
 }
 
 /// `renderEntities` and `renderBlockEntities`, before the game's own.
-pub(crate) fn actors(game: &mut Game<'_>, camera: glam::DVec3, alpha: f64, out: &mut Vec<horizon_client_render::render_geometry::Vertex>, additive: &mut Vec<horizon_client_render::render_geometry::Vertex>) {
+pub(crate) fn actors(game: &mut Game<'_>, camera: glam::DVec3, alpha: f64, out: &mut Vec<horizon_client_render::render_geometry::Vertex>) {
     use mod_litematica::actors as list;
     let Some(want) = list::shown().filter(|w| list::entities_on() || list::tiles_on() && !w.tiles.is_empty()) else { return };
     if want.tiles.is_empty() && want.entities.is_empty() {
@@ -1257,7 +1411,7 @@ pub(crate) fn actors(game: &mut Game<'_>, camera: glam::DVec3, alpha: f64, out: 
         let Some(a) = held.as_deref_mut() else { return };
         std::mem::swap(&mut game.world, &mut a.world);
         if list::entities_on() {
-            stage(game, a, camera, alpha, out, additive);
+            stage(game, a, camera, alpha, out);
         }
         if list::tiles_on() {
             furnish(game, &a.tiles, camera, alpha, out);
@@ -1266,48 +1420,84 @@ pub(crate) fn actors(game: &mut Game<'_>, camera: glam::DVec3, alpha: f64, out: 
             std::mem::swap(&mut game.spawners, &mut a.spawners);
         }
         std::mem::swap(&mut game.world, &mut a.world);
+        game.mark_motion(out.len(), 0);
+        game.mark_entity(out.len(), "minecraft:item");
     });
 }
+thread_local! {
+    /// The additive vertices of the schematic's dragons, for the pass that comes later in the frame.
+    static EYES: std::cell::RefCell<Vec<horizon_client_render::render_geometry::Vertex>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+pub(crate) fn dragon_eyes(additive: &mut Vec<horizon_client_render::render_geometry::Vertex>) {
+    EYES.with_borrow_mut(|e| additive.append(e));
+}
 
-fn stage(game: &Game<'_>, a: &mut Actors, camera: glam::DVec3, alpha: f64, out: &mut Vec<horizon_client_render::render_geometry::Vertex>, additive: &mut Vec<horizon_client_render::render_geometry::Vertex>) {
+/// This build draws the game's own lists, so the schematic's stand in for them; each is put back at once.
+fn stage(game: &mut Game<'_>, a: &mut Actors, camera: glam::DVec3, alpha: f64, out: &mut Vec<horizon_client_render::render_geometry::Vertex>) {
     macro_rules! each {
-        ($list:expr, $draw:expr) => {
-            if !$list.is_empty() {
-                let mut draw = $draw;
-                for e in &$list {
-                    draw(e, &mut *out);
-                }
+        ($list:ident, $own:ident, $name:literal, $draw:expr) => {
+            if !a.$list.is_empty() {
+                game.mark_entity(out.len(), $name);
+                std::mem::swap(&mut game.$own, &mut a.$list);
+                game.lit(out, $draw);
+                std::mem::swap(&mut game.$own, &mut a.$list);
+                game.mark_motion(out.len(), 0);
             }
         };
     }
-    each!(a.mobs, game.mob_geometry(camera, alpha));
-    each!(a.projectiles, game.projectile_drawer(camera, alpha));
-    each!(a.stands, game.armor_stand_geometry(camera, alpha));
-    each!(a.carts, game.cart_geometry(camera, alpha));
-    each!(a.crystals, game.end_crystal_geometry(camera));
-    let mut key = String::new();
-    each!(a.boats, game.boat_geometry(camera, alpha, &mut key));
-    let mut key = String::new();
-    each!(a.paintings, game.painting_geometry(camera, &mut key));
-    let mut key = String::new();
-    each!(a.cushions, game.cushion_geometry(camera, &mut key));
-    each!(a.frames, game.frame_geometry(camera, &mut a.scratch));
-    each!(a.tridents, game.trident_geometry(camera, alpha));
-    for d in &a.dragons {
+    if !a.mobs.is_empty() || !a.projectiles.is_empty() {
+        // Draws the spawners and the projectiles too: none of the game's own twice.
+        let mut none = crate::game::spawner::SpawnerState::default();
+        std::mem::swap(&mut game.spawners, &mut none);
+        std::mem::swap(&mut game.mobs, &mut a.mobs);
+        std::mem::swap(&mut game.creatures.projectiles, &mut a.projectiles);
+        game.mob_geometry(camera, alpha, out);
+        std::mem::swap(&mut game.creatures.projectiles, &mut a.projectiles);
+        std::mem::swap(&mut game.mobs, &mut a.mobs);
+        std::mem::swap(&mut game.spawners, &mut none);
+        game.mark_motion(out.len(), 0);
+    }
+    each!(stands, armor_stands, "minecraft:armor_stand", |g, o| g.armor_stand_geometry(camera, alpha, o));
+    each!(carts, carts, "minecraft:minecart", |g, o| g.cart_geometry(camera, alpha, o));
+    if !a.crystals.is_empty() {
+        // Without the eyes of ender in flight, which are the game's own.
+        let own = std::mem::take(&mut game.end);
+        std::mem::swap(&mut game.crystals, &mut a.crystals);
+        game.end_geometry(camera, out);
+        std::mem::swap(&mut game.crystals, &mut a.crystals);
+        game.end = own;
+    }
+    each!(boats, boats, "minecraft:oak_boat", |g, o| g.boat_geometry(camera, alpha, o));
+    each!(paintings, paintings, "minecraft:painting", |g, o| g.painting_geometry(camera, o));
+    each!(cushions, cushions, "", |g, o| g.cushion_geometry(camera, o));
+    if !a.frames.is_empty() {
+        game.mark_entity(out.len(), "minecraft:item_frame");
+        std::mem::swap(&mut game.item_frames, &mut a.frames);
+        game.frame_geometry(camera, out);
+        std::mem::swap(&mut game.item_frames, &mut a.frames);
+        game.mark_motion(out.len(), 0);
+    }
+    if !a.tridents.is_empty() {
+        game.mark_entity(out.len(), "minecraft:trident");
+        std::mem::swap(&mut game.tridents, &mut a.tridents);
+        game.trident_geometry(camera, alpha, out);
+        std::mem::swap(&mut game.tridents, &mut a.tridents);
+    }
+    for d in &mut a.dragons {
         game.mark_entity(out.len(), "minecraft:ender_dragon");
-        game.mark_object_motion(out.len(), d.id);
-        game.dragon_geometry(d, camera, alpha, out, additive);
+        let (start, mut eyes) = (out.len(), vec![]);
+        std::mem::swap(&mut game.dragon, d);
+        game.dragon_geometry(camera, alpha, out, &mut eyes);
+        std::mem::swap(&mut game.dragon, d);
+        game.lit_entity(start..out.len());
+        EYES.with_borrow_mut(|e| e.append(&mut eyes));
     }
-    each!(a.tnts, game.lit("minecraft:tnt", game.tnt_drawer(camera, alpha)));
+    each!(tnts, tnts, "minecraft:tnt", |g, o| g.tnt_geometry(camera, alpha, o));
     if !a.orbs.is_empty() {
-        let draw = game.orb_drawer(camera, None);
-        for o in &a.orbs {
-            game.mark_entity(out.len(), "minecraft:experience_orb");
-            let at = [o.position.x, o.position.y, o.position.z];
-            draw(o, at, alpha as f32, &mut *out);
-        }
+        game.mark_entity(out.len(), "minecraft:experience_orb");
+        let live = a.orbs.iter().map(|o| (o, [o.position.x, o.position.y, o.position.z], alpha as f32));
+        game.orb_geometry(camera, live, None, out);
     }
-    // `falling_drawer`, which only the game's own file can call.
     for f in &a.falling {
         let tables = &game.pack.context.tables;
         let o = (f.model_origin(alpha, |state, x, z| tables.offset(state, x, z)) - camera).as_vec3();
@@ -1324,17 +1514,17 @@ fn stage(game: &Game<'_>, a: &mut Actors, camera: glam::DVec3, alpha: f64, out: 
         }
     }
     if !a.items.is_empty() {
-        let mut layers = vec![];
-        let mut draw = game.dropped_item_geometry(camera, alpha, &mut layers);
-        for e in &a.items {
-            draw(e, &mut *out, &mut None);
-        }
+        game.mark_entity(out.len(), "minecraft:item");
+        std::mem::swap(&mut game.dropped, &mut a.items);
+        game.dropped_item_geometry(camera, alpha, out);
+        std::mem::swap(&mut game.dropped, &mut a.items);
+        game.mark_motion(out.len(), 0);
     }
 }
 
 fn furnish(game: &Game<'_>, tiles: &[([i32; 3], u32)], camera: glam::DVec3, alpha: f64, out: &mut Vec<horizon_client_render::render_geometry::Vertex>) {
     use horizon_client::containers::BlockEntity;
-    let anim = |p: [i32; 3], kind| game.block_anim_for(p, kind, alpha as f32);
+    let anim = |p: [i32; 3]| game.block_anim(p, alpha as f32);
     let scene = horizon_client::block_entity_render::Scene {
         camera,
         spyglass_outline: game.camera_type.is_first_person() && game.scoping(),
@@ -1355,8 +1545,7 @@ fn furnish(game: &Game<'_>, tiles: &[([i32; 3], u32)], camera: glam::DVec3, alph
             Some(BlockEntity::Sign(sign)) => Some(sign),
             _ => None,
         },
-        sign_revision: None,
-        banner: &|p, visit| game.visit_banner_layers_at(p, visit),
+        banner: &|p| game.banner_layers_at(p),
         skull: &|p| game.skull_skin_at(p),
         glyph: &|c| game.gui.atlas.glyph_cell(c),
         glyphs: game.gui.atlas.font.epoch(),
@@ -1412,8 +1601,8 @@ thread_local! {
 pub(crate) fn count_states(game: &mut Game<'_>, more: Option<(i32, usize)>) {
     let before = std::mem::replace(&mut *CLICKED.lock().unwrap(), more);
     if let Some((container, count)) = before.filter(|_| mod_litematica::printer::get().is_some_and(|p| (p.counts_states)())) {
-        let state = game.remote.as_ref().map_or(0, |r| r.state_id_for(container));
-        game.remote_menu_state(container, state.wrapping_add(count as i32) & 32767);
+        let state = crate::game::remote::litematica_remote::menu_state(game);
+        crate::game::remote::litematica_remote::set_menu_state(game, container, state.wrapping_add(count as i32) & 32767);
     }
 }
 /// Menu clicks sent since then: the container and how many.
@@ -1427,7 +1616,7 @@ pub(crate) fn told(game: &Game<'_>, packet: &horizon_protocol::packets::play::Cl
     let known = |id: i32| id == 0 || id == open;
     match packet {
         C::ContainerSetSlot(p) => {
-            let own = game.remote.as_ref().map_or(0, |r| r.state_id_for(open));
+            let own = crate::game::remote::litematica_remote::menu_state(game);
             let creative = game.screen == crate::game::Screen::Creative;
             if (m.keep_slot)(Told::Slot { known: known(p.container), state: p.state, own, creative }) {
                 return true;
@@ -1467,7 +1656,7 @@ pub(crate) fn packet(x: Option<f64>) -> Option<f64> {
 /// `PlacementHandler.UseContext` over the level a block goes into, which it only reads.
 struct Placing<'a, 'l> {
     level: &'a crate::game::GameLevel<'l>,
-    dry: &'a mut crate::game::remote::dry_level::DryLevel<'l>,
+    dry: &'a mut (dyn LevelAccess + 'a),
     context: &'a horizon_world::level::PlacementContext,
     x: f64,
 }
@@ -1485,22 +1674,28 @@ impl mod_litematica::easy::Placing for Placing<'_, '_> {
         self.x
     }
     fn looking(&self) -> Dir {
-        let yaw = match self.context.source {
-            PlacementSource::Player { yaw, .. } => yaw,
-            _ => 0.0,
-        };
+        let yaw = self.context.yaw;
         // `Direction.fromYRot`: south, west, north, east.
         [Dir::South, Dir::West, Dir::North, Dir::East][((f64::from(yaw) / 90.0 + 0.5).floor() as i64 & 3) as usize]
     }
 }
 /// `MixinBlockItem_easyPlace.litematica_modifyPlacementState`.
-pub(crate) fn placed_state(level: &crate::game::GameLevel<'_>, ticks: &Ticks, state: BlockStateId, context: &horizon_world::level::PlacementContext, answer: &mut Option<Option<BlockStateId>>) {
-    use horizon_world::level::{LevelAccess, data::ItemKind};
-    let own = match context.source {
-        PlacementSource::Player { yaw, pitch, .. } => Some((yaw, pitch)),
-        _ => None,
+pub(crate) fn placed_state(level: &crate::game::GameLevel<'_>, state: BlockStateId, context: &horizon_world::level::PlacementContext, answer: &mut Option<Option<BlockStateId>>) {
+    use horizon_world::level::data::ItemKind;
+    let own = (context.yaw, context.pitch);
+    // The same click, as the game asks for a state.
+    let mut again = horizon_world::level::PlaceContext {
+        clicked_pos: context.hit_pos,
+        face: context.face,
+        hit: context.hit,
+        inside: context.inside,
+        yaw: context.yaw,
+        pitch: context.pitch,
+        sneaking: context.sneaking,
+        item: context.item.clone(),
+        can_use_game_master_blocks: false,
     };
-    let look = || (p_shown()?)(ghost::from_game(state.0), context.replace_clicked, own?);
+    let look = || (p_shown()?)(ghost::from_game(state.0), context.replace_clicked, own);
     fn p_shown() -> Option<fn(St, bool, (f32, f32)) -> Option<(f32, f32)>> {
         mod_litematica::printer::get().filter(|_| !PLACING.get() && mod_litematica::st::ready()).map(|p| p.shown)
     }
@@ -1509,14 +1704,11 @@ pub(crate) fn placed_state(level: &crate::game::GameLevel<'_>, ticks: &Ticks, st
     if level.is_client_side()
         && let Some((yaw, pitch)) = look()
     {
-        let mut context = context.clone();
-        if let PlacementSource::Player { yaw: y, pitch: p, .. } = &mut context.source {
-            (*y, *p) = (yaw, pitch);
-        }
+        (again.yaw, again.pitch) = (yaw, pitch);
         PLACING.set(true);
         let b = level.behaviours;
-        let mut dry = crate::game::remote::dry_level::DryLevel::new(level);
-        *answer = Some(b.state_for_placement_context(&mut dry, ticks, b.block(state), &context));
+        let mut dry = crate::game::remote::litematica_remote::dry(level);
+        *answer = Some(b.state_for_placement(&mut *dry, &mut Ticks::default(), b.block(state), &again));
         PLACING.set(false);
         return;
     }
@@ -1538,13 +1730,13 @@ pub(crate) fn placed_state(level: &crate::game::GameLevel<'_>, ticks: &Ticks, st
         return;
     }
     PLACING.set(true);
-    let mut dry = crate::game::remote::dry_level::DryLevel::new(level);
-    let orig = b.state_for_placement_context(&mut dry, ticks, b.block(state), context);
+    let mut dry = crate::game::remote::litematica_remote::dry(level);
+    let orig = b.state_for_placement(&mut *dry, &mut Ticks::default(), b.block(state), &again);
     if let Some(orig) = orig {
         let fits = !mod_litematica::easy::validates()
-            || (kind == ItemKind::Scaffolding || b.can_survive(&mut dry, &mut Ticks::default(), context.pos, orig)) && level.is_unobstructed(context.pos, orig);
+            || (kind == ItemKind::Scaffolding || b.can_survive(&mut *dry, &mut Ticks::default(), context.pos, orig)) && level.is_unobstructed(context.pos, orig);
         if fits {
-            let mut place = Placing { level, dry: &mut dry, context, x };
+            let mut place = Placing { level, dry: &mut *dry, context, x };
             *answer = Some(mod_litematica::easy::placed(ghost::from_game(orig.0), &mut place).map(|s| BlockStateId(ghost::game_id(s))));
         }
     }
@@ -1553,7 +1745,8 @@ pub(crate) fn placed_state(level: &crate::game::GameLevel<'_>, ticks: &Ticks, st
 
 /// `WorldRendererSchematic.renderEntityDebugHitboxes`, with the sizes of the game's own boxes.
 pub(crate) fn hitboxes(game: &Game<'_>, g: &mut horizon_client::gizmos::Gizmos) {
-    use crate::game::{boats, entity_sizes, minecarts};
+    use crate::game::{boats, minecarts};
+    use horizon_client::projectiles::ProjectileKind as K;
     if !game.debug_entry("entity_hitboxes") || !mod_litematica::actors::hitboxes_on() {
         return;
     }
@@ -1573,11 +1766,21 @@ pub(crate) fn hitboxes(game: &Game<'_>, g: &mut horizon_client::gizmos::Gizmos) 
             g.entity_box([min.x, min.y, min.z], [max.x, max.y, max.z], [m.position.x, m.position.y, m.position.z], m.eye_height() as f32, true, (m.head_pitch, m.head_yaw));
         }
         for p in &a.projectiles {
-            let [w, h, eye] = entity_sizes::projectile_vanilla_dims(&p.kind);
+            let [w, h, eye] = match p.kind {
+                K::Arrow { .. } | K::Trident => [0.5, 0.5, 0.13],
+                K::Snowball | K::Egg | K::EnderPearl | K::LlamaSpit | K::Potion { .. } | K::ExperienceBottle | K::Thrown(_) => [0.25, 0.25, 0.2125],
+                K::SmallFireball | K::ShulkerBullet { .. } | K::WitherSkull { .. } => [0.3125, 0.3125, 0.265_625],
+                K::WindCharge | K::BreezeWindCharge => [0.3125, 0.3125, 0.0],
+                K::LargeFireball { .. } | K::DragonFireball => [1.0, 1.0, 0.85],
+            };
             sized(g, [p.position.x, p.position.y, p.position.z], [w, h, eye], false, (p.pitch, p.yaw));
         }
         for s in a.stands.iter().filter(|s| !s.invisible) {
-            let dims = entity_sizes::armor_stand_vanilla_dims(s, mod_api::Pose::Standing);
+            let dims = match (s.marker, s.small) {
+                (true, _) => [0.0; 3],
+                (_, true) => [0.25, 0.9875, 0.9875],
+                _ => [0.5, 1.975, 1.7775],
+            };
             sized(g, [s.position.x, s.position.y, s.position.z], dims, true, (0.0, s.render_yaw(1.0)));
         }
         for b in &a.boats {

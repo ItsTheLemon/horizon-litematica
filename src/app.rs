@@ -1,5 +1,6 @@
 //! `DataManager`: the world's placements, selections, layers and tool, their files, and the work of
 //! each client tick.
+use crate::compat::HostExt;
 use std::any::Any;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -259,7 +260,7 @@ impl App {
     pub fn tick(&mut self, host: &dyn ClientHost) {
         self.settings(host);
         crate::easy::LOCAL.store(crate::easy::local_server(host), std::sync::atomic::Ordering::Relaxed);
-        let world = host.client_session().client_level().is_some().then(|| (world_name(host), host.dimension().to_string()));
+        let world = host.client_level().is_some().then(|| (world_name(host), host.dimension().to_string()));
         if world != self.world && (world.is_none() || crate::st::init(host)) {
             if self.world.is_some() {
                 self.save(false);
@@ -277,7 +278,7 @@ impl App {
         if self.world.is_none() {
             return;
         }
-        ghost::init_full(host);
+        ghost::init_full();
         self.selections.check_mode();
         let env = (self.env.loaded.clone(), self.env.y);
         *WORLD_Y.lock().unwrap_or_else(|e| e.into_inner()) = env.1;
@@ -329,7 +330,7 @@ impl App {
         if g::LAYER_MODE_DYNAMIC.on() {
             return self.range.set_boundary_to(e);
         }
-        if host.current_screen().is_some() {
+        if host.in_screen() {
             return;
         }
         let dir = if crate::options::hotkeys::LAYER_NEXT.held() { 1 } else { -i32::from(crate::options::hotkeys::LAYER_PREVIOUS.held()) };

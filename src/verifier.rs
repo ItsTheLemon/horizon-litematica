@@ -1,4 +1,5 @@
 //! `SchematicVerifier` and `VerifierResultSorter`.
+use crate::compat::HostExt;
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
@@ -223,7 +224,7 @@ impl Verifier {
     }
     fn verify_box(&mut self, host: &dyn ClientHost, a: &App, p: &Placement, b: &Bb) {
         let b = if p.verify_layers { a.range.clamp(b) } else { Some(*b) };
-        let (Some(b), Some(level)) = (b, host.client_session().client_level()) else { return };
+        let (Some(b), Some(level)) = (b, host.client_level()) else { return };
         for y in b.min[1]..=b.max[1] {
             for z in b.min[2]..=b.max[2] {
                 for x in b.min[0]..=b.max[0] {
@@ -277,7 +278,7 @@ impl Verifier {
         if !self.finished || self.recheck.is_empty() {
             return;
         }
-        let Some(level) = host.client_session().client_level() else { return };
+        let Some(level) = host.client_level() else { return };
         for p in self.recheck.iter().copied().collect::<Vec<_>>() {
             let c = chunk(p);
             if !a.env.loaded.contains(&c) || !a.manager.world.has(c) {

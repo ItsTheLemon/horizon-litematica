@@ -1,5 +1,6 @@
 //! The parts of `SelectionManager`, `SchematicPlacementManager` and `PositionUtils` that need the
 //! player's look or the world.
+use crate::compat::HostExt;
 use mod_api::ClientHost;
 
 use crate::app::App;
@@ -199,7 +200,7 @@ impl App {
     }
     /// `PositionUtils.growOrShrinkCurrentSelection`.
     pub fn fit_selection(&mut self, host: &dyn ClientHost, grow: bool) {
-        let level = host.client_session().client_level();
+        let level = host.client_level();
         let (Some(area), Some(level)) = (self.selections.area_mut(), level) else {
             return msg::error(tr!("litematica.message.error.no_area_selected"));
         };

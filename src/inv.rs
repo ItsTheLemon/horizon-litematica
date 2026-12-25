@@ -1,5 +1,6 @@
 //! `InventoryOverlay` and `InventoryUtils.getTargetInventory`: what is in a container, drawn over
 //! the game.
+use crate::compat::HostExt;
 use std::sync::Mutex;
 
 use mod_api::GuiDraw;
@@ -194,7 +195,7 @@ pub fn has_container(s: St) -> bool {
 }
 
 fn stack(host: &dyn ClientHost, c: &Compound) -> Option<ItemStack> {
-    ItemStack::from_saved_nbt(host, &c.to_game())
+    ItemStack::from_nbt(host, &c.to_game())
 }
 /// The items of one block's data.
 fn read(host: &dyn ClientHost, data: &Compound, size: usize) -> Vec<Option<ItemStack>> {
@@ -223,7 +224,7 @@ pub fn size(s: St) -> usize {
 }
 /// A block entity's own data in the client's world, without asking a server.
 pub fn client_tile(host: &dyn ClientHost, p: P) -> Option<Compound> {
-    let level = host.client_session().client_level()?;
+    let level = host.client_level()?;
     host.block_entity(level, p).and_then(|e| e.data(host)).map(|c| Compound::from_game(&c))
 }
 /// The other half of a double chest, and whether this one is the right half.

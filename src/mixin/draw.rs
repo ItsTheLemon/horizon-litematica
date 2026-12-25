@@ -52,15 +52,15 @@ fn litematica_draw(renderer: &Renderer, pass: &mut wgpu::RenderPass<'_>, edges: 
     }
     struct GhostOut { @builtin(position) clip: vec4<f32>, @location(0) color: vec4<f32> }
     @vertex fn vs_ghost_quad(@location(0) position: vec3<f32>, @location(1) argb: vec4<f32>) -> GhostOut {
-        return GhostOut(globals.view_proj * vec4(world_warp_point(position + ghost_at.at.xyz), 1.0), argb.zyxw);
+        return GhostOut(globals.view_proj * vec4(position + ghost_at.at.xyz, 1.0), argb.zyxw);
     }
     @vertex fn vs_ghost_line(@builtin(vertex_index) vertex: u32, @location(0) start: vec3<f32>,
         @location(1) end: vec3<f32>, @location(2) argb: vec4<f32>, @location(3) width: f32) -> GhostOut {
         let o = ghost_at.at.xyz;
         let position = select(start, end, vertex >= 2u) + o;
         let shrink = 1.0 - 1.0 / 256.0;
-        let a = globals.view_proj * vec4(world_warp_point(position) * shrink, 1.0);
-        let b = globals.view_proj * vec4(world_warp_point(position + (end - start)) * shrink, 1.0);
+        let a = globals.view_proj * vec4(position * shrink, 1.0);
+        let b = globals.view_proj * vec4((position + (end - start)) * shrink, 1.0);
         let ndc1 = a.xyz / a.w;
         let ndc2 = b.xyz / b.w;
         let screen = globals.outline_params.xy;

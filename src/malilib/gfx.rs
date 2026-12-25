@@ -1,11 +1,14 @@
 //! What `GuiGraphicsExtractor` and `Font` give the Java widgets, over Horizon's `DrawContext` and
 //! `ClientHost`.
 
+use crate::compat::TextExt;
 use std::cell::Cell;
 
-use mod_api::client::hud_layout::{GuiDraw, GuiVertex, PoseOp};
+use crate::compat::CursorShape;
+
+use mod_api::client::hud_layout::{Blend, GuiDraw};
 use mod_api::text::TextStyle;
-use mod_api::{ClientHost, CursorShape, DrawContext, Identifier, SoundPlay, Text};
+use mod_api::{ClientHost, DrawContext, Identifier, SoundPlay, Text};
 
 /// `Font.lineHeight`.
 pub const LINE_HEIGHT: i32 = 9;
@@ -230,9 +233,18 @@ impl Gfx<'_, '_> {
     }
     /// `ColorGradientRenderState.createHorizontal`.
     pub fn gradient_horizontal(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, left: u32, right: u32) {
-        let v = |x: i32, y: i32, argb: u32| GuiVertex { pos: [x as f32, y as f32], argb };
-        let (tl, bl, br, tr) = (v(x0, y0, left), v(x0, y1, left), v(x1, y1, right), v(x1, y0, right));
-        self.paint(&[GuiDraw::Triangles(vec![[tl, bl, br], [br, tr, tl]])]);
+        // A strip for each pixel: this build blends only from top to bottom.
+        let strips: Vec<_> = (x0..x1)
+            .map(|x| {
+                let t = (f64::from(x - x0) + 0.5) / f64::from(x1 - x0);
+                let color = [24, 16, 8, 0].into_iter().fold(0, |c, s| {
+                    let (a, b) = (f64::from(left >> s & 255), f64::from(right >> s & 255));
+                    c | ((a + (b - a) * t).round() as u32) << s
+                });
+                GuiDraw::Fill { x0: x, y0, x1: x + 1, y1, color }
+            })
+            .collect();
+        self.paint(&strips);
     }
     /// `outline(x, y, width, height, color)`.
     pub fn outline(&mut self, x: i32, y: i32, w: i32, h: i32, color: u32) {
@@ -297,8 +309,9 @@ impl Gfx<'_, '_> {
             while dx < w {
                 let u = (u0 + dx).rem_euclid(tw);
                 let cols = (tw - u).min(w - dx);
-                draws.push(GuiDraw::Texture {
-                    id: id.clone(),
+                draws.push(GuiDraw::Blit {
+                    texture: atlas(&id).into(),
+                    blend: Blend::Textured,
                     x: x + dx,
                     y: y + dy,
                     w: cols,
@@ -316,8 +329,9 @@ impl Gfx<'_, '_> {
     }
     /// A whole texture scaled to `w` x `h` (`ResourceTextureImage`).
     pub fn image(&mut self, id: &Identifier, x: i32, y: i32, w: i32, h: i32) {
-        self.paint(&[GuiDraw::Texture {
-            id: id.clone(),
+        self.paint(&[GuiDraw::Blit {
+            texture: atlas(&id).into(),
+            blend: Blend::Textured,
             x,
             y,
             w,
@@ -330,8 +344,9 @@ impl Gfx<'_, '_> {
     }
     /// A `w` x `h` part of a texture sheet at `uv`.
     pub fn region(&mut self, id: &Identifier, dim: Dim, uv: [i32; 2], tex: [i32; 2]) {
-        self.paint(&[GuiDraw::Texture {
-            id: id.clone(),
+        self.paint(&[GuiDraw::Blit {
+            texture: atlas(&id).into(),
+            blend: Blend::Textured,
             x: dim.x,
             y: dim.y,
             w: dim.width,
@@ -342,12 +357,6 @@ impl Gfx<'_, '_> {
             color: 0xFFFF_FFFF,
         }]);
     }
-    /// Draws `draws` under a translation and a rotation in degrees.
-    pub fn rotated(&mut self, x: f32, y: f32, degrees: f32, f: impl FnOnce(&mut Self)) {
-        self.paint(&[GuiDraw::Push(vec![PoseOp::Translate(x, y), PoseOp::Rotate(degrees.to_radians())])]);
-        f(self);
-        self.paint(&[GuiDraw::Pop]);
-    }
     /// `enableScissor(x0, y0, x1, y1)`; call [`Self::disable_scissor`] only when it says true.
     #[must_use]
     pub fn enable_scissor(&mut self, x0: i32, y0: i32, x1: i32, y1: i32) -> bool {
@@ -357,12 +366,23 @@ impl Gfx<'_, '_> {
         let _ = self.draw.pop_clip();
     }
     pub fn request_cursor(&mut self, shape: CursorShape) {
-        self.draw.request_cursor(shape);
+        if let Some(e) = crate::compat::engine() {
+            e.cursor(shape);
+        }
     }
     /// `requestCursor(isAvailable() ? shape : NOT_ALLOWED)`.
     pub fn control_cursor(&mut self, available: bool, shape: CursorShape) {
         self.request_cursor(if available { shape } else { CursorShape::NotAllowed });
     }
+}
+
+/// The name a texture has in the GUI atlas: `textures/` and `.png` left out, `minecraft:` too.
+pub fn atlas(id: &Identifier) -> String {
+    let id = id.to_string();
+    let (ns, path) = id.split_once(':').unwrap_or(("minecraft", &id));
+    let path = path.strip_prefix("textures/").unwrap_or(path);
+    let path = path.strip_suffix(".png").unwrap_or(path);
+    if ns == "minecraft" { path.to_string() } else { format!("{ns}:{path}") }
 }
 
 pub fn cloth_texture(path: &str) -> Identifier {

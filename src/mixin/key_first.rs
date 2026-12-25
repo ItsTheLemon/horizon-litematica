@@ -1,7 +1,7 @@
 // `MixinKeyboard`: a hotkey that cancels keeps the key from the game.
-fn litematica_key_first(game: &mut Game<'_>, raw: KeyCode) -> ::core::ops::ControlFlow<Result<bool>> {
+fn litematica_key_first(game: &mut Game<'_>, raw: KeyCode) -> ::core::ops::ControlFlow<Result<()>> {
     if crate::game::client_ambient::litematica_native::key_first(game, raw) {
-        return ::core::ops::ControlFlow::Break(Ok(false));
+        return ::core::ops::ControlFlow::Break(Ok(()));
     }
     ::core::ops::ControlFlow::Continue(())
 }

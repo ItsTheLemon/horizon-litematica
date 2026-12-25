@@ -1,4 +1,5 @@
 //! `KeyCallbacks` and `InputHandler`.
+use crate::compat::{HostExt, TextExt};
 use std::sync::atomic::Ordering::Relaxed;
 
 use mod_api::ClientHost;
@@ -35,7 +36,7 @@ static TRIGGERED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::n
 
 /// A key or mouse button; true when its hotkey cancels the game's own action.
 pub fn input(host: &mut dyn Native, name: String, down: bool) -> bool {
-    let screen = input::SCREEN_BEFORE.load(Relaxed) || host.host().current_screen().is_some();
+    let screen = input::SCREEN_BEFORE.load(Relaxed) || host.host().in_screen();
     let fired = {
         let c = cfg::lock();
         let mut keys = input::KEYS.lock().unwrap();
@@ -472,7 +473,7 @@ fn nudge(a: &mut App, view: &View, amount: i32) -> bool {
 
 /// `InputHandler.handleMouseScroll`; true cancels the game's own.
 pub fn scroll(host: &mut dyn Native, wheel: f64) -> bool {
-    if host.host().current_screen().is_some() || !(visuals::ENABLE_RENDERING.on() && g::TOOL_ITEM_ENABLED.on()) || !has_tool(host.host()) {
+    if host.host().in_screen() || !(visuals::ENABLE_RENDERING.on() && g::TOOL_ITEM_ENABLED.on()) || !has_tool(host.host()) {
         return false;
     }
     let amount = if wheel > 0.0 { 1 } else { -1 };

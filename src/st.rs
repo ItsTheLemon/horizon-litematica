@@ -115,6 +115,7 @@ pub fn init(host: &dyn ClientHost) -> bool {
     if TABLE.get().is_some() {
         return true;
     }
+    let Some(engine) = crate::compat::engine() else { return false };
     let keys = host.block_keys();
     if keys.is_empty() {
         return false;
@@ -149,11 +150,11 @@ pub fn init(host: &dyn ClientHost) -> bool {
     let flowing_lava = host.fluid_key("minecraft:flowing_lava");
     for (i, &s) in t.states.iter().enumerate() {
         let id = |o: Option<BlockState>| o.map_or(i as u32, |b| t.blocks[t.by_key[&b.block()] as usize].first + u32::from(b.ordinal()));
-        let turn = |r| id(states_api.rotated(s, [0; 3], r));
-        let flip = |m| id(states_api.mirrored(s, [0; 3], m));
+        let turn = |r| id(engine.rotated(s, r));
+        let flip = |m| id(engine.mirrored(s, m));
         let f = host.state_fluid_state(s).filter(|f| !f.is_empty());
         t.facts.push(Facts {
-            air: states_api.is_air(s).unwrap_or(false),
+            air: engine.is_air(s),
             entity: states_api.has_block_entity(s).unwrap_or(false),
             replaceable: states_api.replaceable(s).unwrap_or(false),
             fluid: f.map_or(0, |f| {
@@ -176,11 +177,9 @@ pub fn init(host: &dyn ClientHost) -> bool {
     // The ordinals are the properties' mixed radix; say so if a game version changes that.
     for (i, &s) in t.states.iter().enumerate() {
         let b = &t.blocks[t.of[i] as usize];
-        let mut have: Vec<(String, String)> = Vec::new();
-        let _ = s.visit_properties(&states_api, |k, v| have.push((k.into(), v.into())));
         let mut ordinal = 0;
         for (name, values) in &b.props {
-            let v = have.iter().find(|h| h.0 == *name).map_or("", |h| h.1.as_str());
+            let v = s.property(&states_api, name).ok().flatten().unwrap_or("");
             ordinal = ordinal * values.len() as u32 + values.iter().position(|x| x == v).unwrap_or(0) as u32;
         }
         if ordinal != i as u32 - b.first {

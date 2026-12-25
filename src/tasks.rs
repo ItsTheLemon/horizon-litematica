@@ -1,5 +1,6 @@
 //! `scheduler/`: work spread over ticks. In singleplayer the direct tasks run on the integrated
 //! server, everything else on the client.
+use crate::compat::HostExt;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
@@ -449,7 +450,7 @@ impl Task {
                         let a = app::lock();
                         s.schematic.take_chunk(&mut Ghost(&a.manager.world), c, &s.boxes, s.info, &mut s.seen);
                     } else {
-                        let Some(level) = level.or_else(|| game.host().client_session().client_level()) else { continue };
+                        let Some(level) = level.or_else(|| game.host().client_level()) else { continue };
                         let max_y = app::world_y().1;
                         s.schematic.take_chunk(&mut Live { game: &mut *game, level, max_y }, c, &s.boxes, s.info, &mut s.seen);
                         crate::servux::chunk_saved(c);
@@ -611,7 +612,7 @@ impl Task {
     /// `onStop`, on the client.
     fn stop(mut self, game: &mut dyn Native) {
         let mut outcome = Outcome { finished: self.finished, schematic: None };
-        let in_world = game.host().client_session().client_level().is_some();
+        let in_world = game.host().client_level().is_some();
         match std::mem::replace(&mut self.work, Work::Fill(Fill { state: AIR, replace: None, entities: false, delete: false })) {
             Work::Save(s) => outcome.schematic = s.stop(self.finished, self.print),
             Work::Fill(f) => {
@@ -735,7 +736,7 @@ impl Fill {
     }
     fn queue(&self, game: &mut dyn Native, b: &Bb, world_edit: bool, out: &mut VecDeque<String>) {
         if self.entities
-            && let Some(level) = game.host().client_session().client_level()
+            && let Some(level) = game.host().client_level()
             && !game.world_entities(level, b).is_empty()
         {
             out.push_back(kill(b));
@@ -945,7 +946,7 @@ pub fn client_tick(game: &mut dyn Native) {
     crate::servux::tick(game);
     crate::gui::jobs(game);
     let session = game.host().client_session();
-    let world = session.client_level().is_some();
+    let world = game.host().client_level().is_some();
     INTEGRATED.store(session.client_server().is_some_and(|s| s.integrated_local), Relaxed);
     if world {
         *DIMENSION.lock().unwrap() = game.host().dimension().to_string();

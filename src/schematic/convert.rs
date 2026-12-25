@@ -3,7 +3,9 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use mod_api::{ClientHost, DataKind, HostBlockStates, StateCollision};
+use mod_api::ClientHost;
+
+use crate::compat::{self, DataKind, HostExt, StateCollision};
 
 use super::container::Container;
 use crate::cfg::Get;
@@ -97,7 +99,7 @@ pub fn fix(host: &dyn ClientHost, kind: DataKind, nbt: &Compound, version: i32) 
     if version >= DATA_VERSION {
         return Some(nbt.clone());
     }
-    host.data_fix(kind, nbt.to_game(), version, DATA_VERSION).ok().map(|c| Compound::from_game(&c))
+    host.data_fix(kind, nbt.to_game(), version).map(|c| Compound::from_game(&c))
 }
 
 /// `updateBlockStates` (with the 1.12 table under it for older data).
@@ -274,8 +276,7 @@ impl<'a> Shapes<'a> {
         Self { host, boxes: HashMap::new() }
     }
     fn collision(&mut self, s: St) -> &[[f64; 6]] {
-        let host = self.host;
-        self.boxes.entry(s).or_insert_with(|| match host.block_states().collision(s.game()) {
+        self.boxes.entry(s).or_insert_with(|| match compat::engine().map(|e| e.collision(s.game())) {
             Some(StateCollision::Fixed(b) | StateCollision::Contextual(b)) => b,
             _ => Vec::new(),
         })
@@ -307,7 +308,7 @@ impl<'a> Shapes<'a> {
     }
     /// `isCollisionShapeFullBlock` of a block whose shape never changes.
     pub fn full(&mut self, s: St) -> bool {
-        matches!(self.host.block_states().collision(s.game()), Some(StateCollision::Fixed(_))) && self.collision(s) == [[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]]
+        matches!(compat::engine().map(|e| e.collision(s.game())), Some(StateCollision::Fixed(_))) && self.collision(s) == [[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]]
     }
     /// `Block.isExceptionForConnection`.
     fn connection_exception(&self, s: St) -> bool {
@@ -316,7 +317,7 @@ impl<'a> Shapes<'a> {
             || self.tag(s, "minecraft:shulker_boxes")
     }
     fn conductor(&self, s: St) -> bool {
-        self.host.block_states().is_redstone_conductor(s.game()).unwrap_or(false)
+        compat::engine().is_some_and(|e| e.is_redstone_conductor(s.game()))
     }
 }
 

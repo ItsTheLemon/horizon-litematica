@@ -1,5 +1,6 @@
 //! `RayTraceUtils`: what the player looks at in the world, the schematics, the selection boxes and
 //! the placements.
+use crate::compat::HostExt;
 use mod_api::{ClientHost, EntityRef, LevelRef};
 
 use crate::app::App;
@@ -40,7 +41,7 @@ impl View {
         let r = entity.rotation(host)?;
         Some(View {
             entity,
-            level: host.client_session().client_level()?,
+            level: host.client_level()?,
             eye: entity.eye_position(host)?,
             dir: entity.view_vector(host)?,
             at: entity.position(host)?,

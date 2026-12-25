@@ -1,7 +1,9 @@
 //! The vanilla widgets Cloth Config places in its rows: `Button`, `EditBox` and
 //! `AbstractSliderButton`, drawn with the game's sprites.
 
-use mod_api::{CursorShape, Text};
+use mod_api::Text;
+
+use crate::compat::CursorShape;
 
 use super::gfx::{Cx, Dim, Gfx, KeyEvent, LINE_HEIGHT, MouseEvent, colored};
 
