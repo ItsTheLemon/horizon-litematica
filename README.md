@@ -8,7 +8,7 @@ A port of the Fabric mod [Litematica](https://modrinth.com/mod/litematica) by **
 
 **This is a 1:1 port, not a lookalike.** It is translated from the original mod's own source code, not a new mod inspired by it. The goal is that you get the same mod people play on Fabric: the same features, the same screens and the same settings. Anything that still differs is listed under [Differences from the Fabric mod](#differences-from-the-fabric-mod).
 
-![A cottage schematic as ghost blocks](screenshots/ghost.jpg)
+![A house schematic shown as ghost blocks](screenshots/schematic.gif)
 
 ## Download
 
@@ -54,6 +54,9 @@ You load a schematic file, which is a saved build, and it stands in front of you
 ## Screenshots
 
 Taken in game with this port, on Minecraft 26.4.1.
+
+![The schematic where you want to build it](screenshots/house.jpg)
+*The schematic where you want to build it*
 
 ![Blocks that don't belong turn pink](screenshots/front.jpg)
 *Blocks that don't belong turn pink*
