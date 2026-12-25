@@ -1360,7 +1360,8 @@ fn furnish(game: &Game<'_>, tiles: &[([i32; 3], u32)], camera: glam::DVec3, alph
         banner: &|p, visit| game.visit_banner_layers_at(p, visit),
         skull: &|p| game.skull_skin_at(p),
         glyph: &|c| game.gui.atlas.glyph_cell(c),
-        glyphs: game.gui.atlas.font.epoch(),
+        glyphs: (game.gui.atlas.font.epoch(), horizon_client::lang::generation()),
+        simple_from: 0,
         font: Some(&game.gui.atlas.font),
         dynamic_visible: None,
     };

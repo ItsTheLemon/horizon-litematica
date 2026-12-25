@@ -1,6 +1,6 @@
 id = "litematica"
 name = "Litematica"
-version = "0.29.2-h2"
+version = "0.29.2-h3"
 authors = ["masa (original)", "sakura-ryoko (original)", "ItsTheLemon (Horizon port)"]
 license = "LGPL-3.0"
 api = "0.2"
@@ -16,7 +16,7 @@ chesttracker = { version = "^2.8", optional = true }
 
 [native]
 game = "26.4.1"
-horizon = "ee172b7b26ebc080a62d0914363e5e3c4de68c84"
+horizon = "0342a42bd8279d6d5ba4b06ef6f3271b797f5667"
 mixins = "4b21053b491513f3991272cca1898e39889de06c"
 
 [[native.module]]

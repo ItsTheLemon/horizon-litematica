@@ -14,6 +14,7 @@ A port of the Fabric mod [Litematica](https://modrinth.com/mod/litematica) by **
 
 | Minecraft | Made for | Release | File |
 | --- | --- | --- | --- |
+| **26.4.1** | Horizon Nightly 2026-12-25 (`0342a42`) | [0.29.2-h3](https://github.com/ItsTheLemon/horizon-litematica/releases/tag/v0.29.2-h3) | [litematica-0.29.2-h3.hmod](https://github.com/ItsTheLemon/horizon-litematica/releases/download/v0.29.2-h3/litematica-0.29.2-h3.hmod) |
 | **26.4.1** | Horizon Nightly 2026-12-24 (`ee172b7`) | [0.29.2-h2](https://github.com/ItsTheLemon/horizon-litematica/releases/tag/v0.29.2-h2) | [litematica-0.29.2-h2.hmod](https://github.com/ItsTheLemon/horizon-litematica/releases/download/v0.29.2-h2/litematica-0.29.2-h2.hmod) |
 | **26.3** | Horizon Nightly 2026-12-20 (`c666da0`) | [0.29.2-26.3-h2](https://github.com/ItsTheLemon/horizon-litematica/releases/tag/v0.29.2-26.3-h2) | [litematica-0.29.2-26.3-h2.hmod](https://github.com/ItsTheLemon/horizon-litematica/releases/download/v0.29.2-26.3-h2/litematica-0.29.2-26.3-h2.hmod) |
 
