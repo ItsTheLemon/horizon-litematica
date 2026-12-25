@@ -1,6 +1,6 @@
 id = "litematica"
 name = "Litematica"
-version = "0.29.2-h2"
+version = "0.29.2-26.3-h2"
 authors = ["masa (original)", "sakura-ryoko (original)", "ItsTheLemon (Horizon port)"]
 license = "LGPL-3.0"
 api = "0.2"
