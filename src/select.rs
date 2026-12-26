@@ -24,6 +24,13 @@ impl Area {
     pub fn new() -> Self {
         Self { boxes: JMap::new(), name: "Unnamed".into(), origin_selected: false, explicit_origin: None, current: None, simple: false }
     }
+    /// The box a simple selection starts with, at 0, 0, 0, before anyone has set a corner. The original draws it
+    /// from the first start on, in the air of a flat world; here it stays hidden until it is used.
+    pub fn untouched(&self) -> bool {
+        self.simple
+            && self.explicit_origin.is_none()
+            && self.boxes.iter().all(|(_, b)| b.corner == Corner::None && [b.pos1, b.pos2] == [Some([0; 3]); 2])
+    }
     pub fn new_simple(default_box: bool) -> Self {
         let mut a = Self { simple: true, ..Self::new() };
         if default_box {

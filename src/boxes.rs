@@ -145,7 +145,7 @@ fn boxes(o: &mut Overlay, a: &App) {
     let project = crate::projects::is_open();
     let block_width = v::SELECTION_BOX_BLOCK_LINE_WIDTH.d() as f32;
     let area_width = if project { v::SELECTION_BOX_PROJECT_AREA_LINE_WIDTH.d() } else { v::SELECTION_BOX_AREA_LINE_WIDTH.d() } as f32;
-    if let Some(area) = a.selections.area().filter(|_| v::ENABLE_AREA_SELECTION_RENDERING.on()) {
+    if let Some(area) = a.selections.area().filter(|area| v::ENABLE_AREA_SELECTION_RENDERING.on() && !area.untouched()) {
         let current = area.selected_box().map(|b| b.name.as_str());
         for (name, b) in area.boxes.iter() {
             let kind = if current == Some(name.as_str()) { Kind::AreaSelected } else { Kind::AreaUnselected };
